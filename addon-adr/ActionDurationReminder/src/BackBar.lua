@@ -1837,8 +1837,13 @@ l.createRow = function()
   -- 深度优先绘制序使整个克隆子树先于技能槽子树——用户把浮动条拖到与原生条
   -- 重叠时原生条遮挡克隆行(与旧贴图行行为一致)。tier/layer 方案已试无效
   -- (负 tier 被钳)。KeybindBG 虽更早但手柄下隐藏(隐藏父级会藏整个子树)不可用
+  -- Azurah/Bandits/BUI 检测：这类插件会把 WeaponSwap alpha 置 0(隐藏切手钮)，
+  -- 宿主子树全体继承失明(实测：Azurah hideWeaponSwap 下动态只剩主条/静态两
+  -- 行全无)——检测到时退回 ZO_ActionBar1 直挂(放弃重叠遮挡，保可见)
   local weaponSwapHost = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
-  l.container = WINDOW_MANAGER:CreateControl("ADRBackBarRow", weaponSwapHost or parent, CT_CONTROL)
+  local moverPresent = Azurah ~= nil or BanditsUserInterface ~= nil or BUI ~= nil
+  local containerHost = (weaponSwapHost and not moverPresent) and weaponSwapHost or parent
+  l.container = WINDOW_MANAGER:CreateControl("ADRBackBarRow", containerHost, CT_CONTROL)
   local hotbar = l.inactiveHotbar() or HOTBAR_CATEGORY_BACKUP
   for slotNum = 3, 8 do
     local template = slotNum == 8 and "ZO_UltimateActionButton" or "ZO_ActionButton"
