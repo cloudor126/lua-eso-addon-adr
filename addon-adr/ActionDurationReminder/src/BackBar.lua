@@ -1836,14 +1836,14 @@ l.createRow = function()
   -- 容器重父到 WeaponSwap(XML 顺序：KeybindBG→WeaponSwap→技能槽按钮)：
   -- 深度优先绘制序使整个克隆子树先于技能槽子树——用户把浮动条拖到与原生条
   -- 重叠时原生条遮挡克隆行(与旧贴图行行为一致)。tier/layer 方案已试无效
-  -- (负 tier 被钳)。KeybindBG 虽更早但手柄下隐藏(隐藏父级会藏整个子树)不可用
-  -- Azurah/Bandits/BUI 检测：这类插件会把 WeaponSwap alpha 置 0(隐藏切手钮)，
-  -- 宿主子树全体继承失明(实测：Azurah hideWeaponSwap 下动态只剩主条/静态两
-  -- 行全无)——检测到时退回 ZO_ActionBar1 直挂(放弃重叠遮挡，保可见)
+  -- (负 tier 被钳)。KeybindBG 虽更早但手柄下隐藏(隐藏父级会藏整个子树)不可用。
+  -- Azurah 兼容：其 hideWeaponSwap 会把 WeaponSwap 自身 alpha 置 0，宿主子树
+  -- 全体继承失明(实测：动态只剩主条/静态两行全无)。不弃宿主(重叠遮挡是
+  -- 特性)，改为切断对宿主自身 alpha 的继承，由心跳跟随 ZO_ActionBar1 的
+  -- alpha(场景淡入淡出照常、Azurah 的置 0 失效；见 onCoreUpdate)
   local weaponSwapHost = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
-  local moverPresent = Azurah ~= nil or BanditsUserInterface ~= nil or BUI ~= nil
-  local containerHost = (weaponSwapHost and not moverPresent) and weaponSwapHost or parent
-  l.container = WINDOW_MANAGER:CreateControl("ADRBackBarRow", containerHost, CT_CONTROL)
+  l.container = WINDOW_MANAGER:CreateControl("ADRBackBarRow", weaponSwapHost or parent, CT_CONTROL)
+  l.container:SetInheritAlpha(false)
   local hotbar = l.inactiveHotbar() or HOTBAR_CATEGORY_BACKUP
   for slotNum = 3, 8 do
     local template = slotNum == 8 and "ZO_UltimateActionButton" or "ZO_ActionButton"
@@ -2164,6 +2164,12 @@ end
 ---@type fun()
 l.onCoreUpdate = function()
   local sv = l.getSavedVars()
+  -- 容器 alpha 跟随 ZO_ActionBar1(场景淡入淡出)：容器已 SetInheritAlpha(false)
+  -- 切断对 WeaponSwap 自身 alpha 的继承(Azurah hideWeaponSwap 置 0 会连坐
+  -- 整行失明)；100ms 采样粒度对罕见的场景过渡足够
+  if l.container and ZO_ActionBar1 then
+    l.container:SetAlpha(ZO_ActionBar1:GetAlpha())
+  end
   -- FAB 存在时任何预设都不激活克隆行(回退贴图经典)；否则所有预设激活，
   -- classic 仅作为可见性模式(每槽有计时才显示，由 Bar 模块每帧传入可见集)；
   -- mainonly/mini 完全不激活(无克隆行，原生条零干预；mini 由 MiniBar 模块自管)
