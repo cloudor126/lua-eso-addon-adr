@@ -2451,25 +2451,30 @@ SLASH_COMMANDS["/adrbackbar"] = function()
     oneLine("N3", ZO_ActionBar_GetButton(3))
     oneLine("N8", ZO_ActionBar_GetButton(8))
     -- 主条 widget 冷却段诊断(新案取证：多槽同计时时仅靠前槽的线可见)：
-    -- 每槽段的父级/锚定目标/坐标/尺寸/hidden，直接揭示串位或覆盖
+    -- 每槽段的父级/锚定目标/坐标/尺寸/hidden + 宿主图标/段自身的 triple
+    -- (盲区教训：首版只打 N3/N8，病灶槽 4/5 的图标 triple 缺失)
     do
       local bar = addon.load("Bar#M")
       if bar and bar.getMainWidget then
         for slotNum = 3, 8 do
           local w = bar.getMainWidget(slotNum)
+          local nb = ZO_ActionBar_GetButton(slotNum)
+          local icon = nb and nb.slot and nb.slot:GetNamedChild("Icon")
           if w and w.cooldown then
             local names = { "topRight", "right", "bottom", "left", "topLeft" }
             for i = 1, #names do
               local p = w.cooldown[names[i]]
               if p then
                 local _, _, relTo = p:GetAnchor(0)
-                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f%s",
+                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f tri=[%d/%d/%d]%s iconTri=[%s]",
                   slotNum, names[i],
                   p:GetParent() and p:GetParent():GetName() or "?",
                   relTo and relTo.GetName and relTo:GetName() or "?",
                   p:GetLeft() or -1, p:GetTop() or -1,
                   p:GetWidth() or -1, p:GetHeight() or -1,
-                  p:IsControlHidden() and "[hid]" or ""))
+                  p:GetDrawLayer() or -1, p:GetDrawTier() or -1, p:GetDrawLevel() or -1,
+                  p:IsControlHidden() and "[hid]" or "",
+                  icon and string.format("%d/%d/%d", icon:GetDrawLayer() or -1, icon:GetDrawTier() or -1, icon:GetDrawLevel() or -1) or "?"))
               end
             end
           end
