@@ -270,10 +270,8 @@ m.newWidget = function(slotNum, shifted, appendIndex, nativeSlotControl)
   if shifted then
     progressBar:SetDrawTier(1) -- (0/1/0)：同冷却线段——与图标平齐靠创建序压上，随子树沉
     progressBar:SetDrawLevel(0)
-  else
-    progressBar:SetDrawLayer(DL_CONTROLS)
-    progressBar:SetDrawLevel(1)
   end
+  -- 主条进度条：[—/—/—] 完全未设置(受控实验，同冷却段)
   local progressColor = savedVars.barProgressColor
   local progressAlpha = savedVars.barProgressOpacity / 100
   progressBar:SetCenterColor(progressColor[1], progressColor[2], progressColor[3], progressAlpha)
@@ -437,10 +435,8 @@ mCooldown.createPart = function(self)
   if self.shifted then
     part:SetDrawTier(1) -- (0/1/0)：与克隆图标及原生边框(BD=0/1/0)平齐——
     part:SetDrawLevel(0) -- 平局均落树序：晚于克隆图标→其上；WeaponSwap 子树→原生条之下
-  else
-    part:SetDrawLayer(DL_CONTROLS)
-    part:SetDrawLevel(2)
   end
+  -- 主条段：[—/—/—] 完全未设置(受控实验：测定 unset 与显式 triple 的裁决规则)
   part:SetColor(unpack(l.getSavedVars().barCooldownColor))
   local opacity = l.getSavedVars().barCooldownOpacity
   if opacity < 100 then
