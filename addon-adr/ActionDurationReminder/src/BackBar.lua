@@ -2450,46 +2450,50 @@ SLASH_COMMANDS["/adrbackbar"] = function()
     oneLine("D8", l.buttons[8])
     oneLine("N3", ZO_ActionBar_GetButton(3))
     oneLine("N8", ZO_ActionBar_GetButton(8))
-    -- 主条 widget 冷却段诊断(新案取证：多槽同计时时仅靠前槽的线可见)：
-    -- 每槽段的父级/锚定目标/坐标/尺寸/hidden + 宿主图标/段自身的 triple
-    -- (盲区教训：首版只打 N3/N8，病灶槽 4/5 的图标 triple 缺失)
+    -- 主条 widget 冷却段诊断：健康时单行汇总，异常才逐条展开
+    -- (异常=段隐藏/透明度归零/triple 偏离 [0/1/1]/祖先链隐藏)
     do
       local bar = addon.load("Bar#M")
       if bar and bar.getMainWidget then
+        local allOk = true
+        local names = { "topRight", "right", "bottom", "left", "topLeft" }
         for slotNum = 3, 8 do
           local w = bar.getMainWidget(slotNum)
-          local nb = ZO_ActionBar_GetButton(slotNum)
-          local icon = nb and nb.slot and nb.slot:GetNamedChild("Icon")
           if w and w.cooldown then
-            local names = { "topRight", "right", "bottom", "left", "topLeft" }
             for i = 1, #names do
               local p = w.cooldown[names[i]]
               if p then
-                local _, _, relTo = p:GetAnchor(0)
-                -- 祖先链 hidden 巡检：IsControlHidden 只查自身标志，父级隐藏时
-                -- 它仍为 false——“看不见但未隐藏”的盲区在此暴露
-                local chain = ""
+                local issues = {}
+                if p:IsControlHidden() then
+                  issues[#issues + 1] = "hid"
+                end
+                if (p:GetAlpha() or 1) < 0.99 then
+                  issues[#issues + 1] = string.format("a=%.2f", p:GetAlpha())
+                end
+                if (p:GetDrawLayer() or 0) ~= 0 or (p:GetDrawTier() or 0) ~= 1 or (p:GetDrawLevel() or 0) ~= 1 then
+                  issues[#issues + 1] = string.format("tri=%d/%d/%d",
+                    p:GetDrawLayer() or -1, p:GetDrawTier() or -1, p:GetDrawLevel() or -1)
+                end
                 local anc = p:GetParent()
-                while anc and chain:len() < 180 do
+                while anc do
                   if anc:IsHidden() then
-                    chain = chain .. "^" .. (anc.GetName and anc:GetName() or "?")
+                    issues[#issues + 1] = "anc:" .. (anc.GetName and anc:GetName() or "?")
+                    break
                   end
                   anc = anc:GetParent()
                 end
-                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f tri=[%d/%d/%d] a=%.2f%s iconTri=[%s]%s",
-                  slotNum, names[i],
-                  p:GetParent() and p:GetParent():GetName() or "?",
-                  relTo and relTo.GetName and relTo:GetName() or "?",
-                  p:GetLeft() or -1, p:GetTop() or -1,
-                  p:GetWidth() or -1, p:GetHeight() or -1,
-                  p:GetDrawLayer() or -1, p:GetDrawTier() or -1, p:GetDrawLevel() or -1,
-                  p:GetAlpha() or -1,
-                  p:IsControlHidden() and "[hid]" or "",
-                  icon and string.format("%d/%d/%d", icon:GetDrawLayer() or -1, icon:GetDrawTier() or -1, icon:GetDrawLevel() or -1) or "?",
-                  chain ~= "" and " HIDDEN^:" .. chain or ""))
+                if #issues > 0 then
+                  allOk = false
+                  d(string.format("[ADR] MW%d.%s ISSUE %s @%.0f,%.0f",
+                    slotNum, names[i], table.concat(issues, ","),
+                    p:GetLeft() or -1, p:GetTop() or -1))
+                end
               end
             end
           end
+        end
+        if allOk then
+          d("[ADR] MW3-8 segments all OK")
         end
       end
     end
