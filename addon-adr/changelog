@@ -1,3 +1,10 @@
+3.173
+
+### Bug Fixes
+- Fixed Azurah's "Hide Weapon Swap Icon" option blinding ADR's double-bar rows (the row container inherited the swap button's zero alpha; it now follows the action bar's own alpha instead, so scene fades still apply).
+- Fixed cooldown lines stealing each other's display when several skills were timing at once: only the front-most slot's line rendered (the rest sank under their own icons until the front timer ended). Line segments now sit one draw level above their own bar's icon instead of exactly tied with it — the tie was stable only while a single line was alive.
+- /adrbackbar now reports main-bar cooldown segment health (one line when all OK) and Bar exposes its widget map for diagnostics.
+
 3.172
 
 ### New Features
