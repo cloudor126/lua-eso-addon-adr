@@ -2466,15 +2466,27 @@ SLASH_COMMANDS["/adrbackbar"] = function()
               local p = w.cooldown[names[i]]
               if p then
                 local _, _, relTo = p:GetAnchor(0)
-                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f tri=[%d/%d/%d]%s iconTri=[%s]",
+                -- 祖先链 hidden 巡检：IsControlHidden 只查自身标志，父级隐藏时
+                -- 它仍为 false——“看不见但未隐藏”的盲区在此暴露
+                local chain = ""
+                local anc = p:GetParent()
+                while anc and chain:len() < 180 do
+                  if anc:IsHidden() then
+                    chain = chain .. "^" .. (anc.GetName and anc:GetName() or "?")
+                  end
+                  anc = anc:GetParent()
+                end
+                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f tri=[%d/%d/%d] a=%.2f%s iconTri=[%s]%s",
                   slotNum, names[i],
                   p:GetParent() and p:GetParent():GetName() or "?",
                   relTo and relTo.GetName and relTo:GetName() or "?",
                   p:GetLeft() or -1, p:GetTop() or -1,
                   p:GetWidth() or -1, p:GetHeight() or -1,
                   p:GetDrawLayer() or -1, p:GetDrawTier() or -1, p:GetDrawLevel() or -1,
+                  p:GetAlpha() or -1,
                   p:IsControlHidden() and "[hid]" or "",
-                  icon and string.format("%d/%d/%d", icon:GetDrawLayer() or -1, icon:GetDrawTier() or -1, icon:GetDrawLevel() or -1) or "?"))
+                  icon and string.format("%d/%d/%d", icon:GetDrawLayer() or -1, icon:GetDrawTier() or -1, icon:GetDrawLevel() or -1) or "?",
+                  chain ~= "" and " HIDDEN^:" .. chain or ""))
               end
             end
           end
