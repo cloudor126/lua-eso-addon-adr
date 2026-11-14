@@ -271,10 +271,10 @@ m.newWidget = function(slotNum, shifted, appendIndex, nativeSlotControl)
     progressBar:SetDrawTier(1) -- (0/1/0)：同冷却线段——与图标平齐靠创建序压上，随子树沉
     progressBar:SetDrawLevel(0)
   else
-    -- 受控实验第2步：与原生图标完全平齐 [0/1/1]
+    -- [0/1/2]：同冷却段，高图标一级脱离平局
     progressBar:SetDrawLayer(DL_BACKGROUND)
     progressBar:SetDrawTier(1)
-    progressBar:SetDrawLevel(1)
+    progressBar:SetDrawLevel(2)
   end
   local progressColor = savedVars.barProgressColor
   local progressAlpha = savedVars.barProgressOpacity / 100
@@ -440,10 +440,11 @@ mCooldown.createPart = function(self)
     part:SetDrawTier(1) -- (0/1/0)：与克隆图标及原生边框(BD=0/1/0)平齐——
     part:SetDrawLevel(0) -- 平局均落树序：晚于克隆图标→其上；WeaponSwap 子树→原生条之下
   else
-    -- 受控实验第2步：与原生图标完全平齐 [0/1/1] → 平局→树序(段后建于图标)→其上
+    -- [0/1/2]：高图标([0/1/1])一级，脱离平局(平局在多段同现时会出现
+    -- 段掉到图标之下的错序——克隆条图标不满时可见细边，实测定案)
     part:SetDrawLayer(DL_BACKGROUND)
     part:SetDrawTier(1)
-    part:SetDrawLevel(1)
+    part:SetDrawLevel(2)
   end
   part:SetColor(unpack(l.getSavedVars().barCooldownColor))
   local opacity = l.getSavedVars().barCooldownOpacity
