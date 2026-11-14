@@ -268,8 +268,9 @@ m.newWidget = function(slotNum, shifted, appendIndex, nativeSlotControl)
   local progressBar = WINDOW_MANAGER:CreateControl(nil, backdrop or slot, CT_BACKDROP)
   -- 同冷却线段：浮动行平级匹配 level=1(树序裁决双胜)，主条恢复高位
   if shifted then
-    progressBar:SetDrawTier(1) -- (0/1/0)：同冷却线段——与图标平齐靠创建序压上，随子树沉
-    progressBar:SetDrawLevel(0)
+    -- [—/1/1]：同冷却段，高克隆图标一级脱离平局
+    progressBar:SetDrawTier(1)
+    progressBar:SetDrawLevel(1)
   else
     -- [0/1/2]：同冷却段，高图标一级脱离平局
     progressBar:SetDrawLayer(DL_BACKGROUND)
@@ -437,8 +438,10 @@ mCooldown.createPart = function(self)
   -- 树序裁决(创建更晚→图标之上)，与原生图标打平由子树序裁决(容器在 WeaponSwap
   -- 宿主下→原生条之下)。主条(非浮动行)不下沉，恢复高位
   if self.shifted then
-    part:SetDrawTier(1) -- (0/1/0)：与克隆图标及原生边框(BD=0/1/0)平齐——
-    part:SetDrawLevel(0) -- 平局均落树序：晚于克隆图标→其上；WeaponSwap 子树→原生条之下
+    -- [—/1/1]：高克隆图标([—/1/0])一级，脱离平局(多段同现时平局会错序，
+    -- 主条同病已实测)；与原生图标 [0/1/1] 平齐→树序(WeaponSwap 宿主在前)
+    part:SetDrawTier(1)
+    part:SetDrawLevel(1)
   else
     -- [0/1/2]：高图标([0/1/1])一级，脱离平局(平局在多段同现时会出现
     -- 段掉到图标之下的错序——克隆条图标不满时可见细边，实测定案)
