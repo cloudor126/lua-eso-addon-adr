@@ -2450,6 +2450,32 @@ SLASH_COMMANDS["/adrbackbar"] = function()
     oneLine("D8", l.buttons[8])
     oneLine("N3", ZO_ActionBar_GetButton(3))
     oneLine("N8", ZO_ActionBar_GetButton(8))
+    -- 主条 widget 冷却段诊断(新案取证：多槽同计时时仅靠前槽的线可见)：
+    -- 每槽段的父级/锚定目标/坐标/尺寸/hidden，直接揭示串位或覆盖
+    do
+      local bar = addon.load("Bar#M")
+      if bar and bar.getMainWidget then
+        for slotNum = 3, 8 do
+          local w = bar.getMainWidget(slotNum)
+          if w and w.cooldown then
+            local names = { "topRight", "right", "bottom", "left", "topLeft" }
+            for i = 1, #names do
+              local p = w.cooldown[names[i]]
+              if p then
+                local _, _, relTo = p:GetAnchor(0)
+                d(string.format("[ADR] MW%d.%s parent=%s relTo=%s %.0f,%.0f %.0fx%.0f%s",
+                  slotNum, names[i],
+                  p:GetParent() and p:GetParent():GetName() or "?",
+                  relTo and relTo.GetName and relTo:GetName() or "?",
+                  p:GetLeft() or -1, p:GetTop() or -1,
+                  p:GetWidth() or -1, p:GetHeight() or -1,
+                  p:IsControlHidden() and "[hid]" or ""))
+              end
+            end
+          end
+        end
+      end
+    end
     -- 键位钉扎健康检查(旧案已结：叠堆篡改/Q飞位)：健康时一行汇总，异常才展开明细
     do
       local issues = {}
