@@ -234,7 +234,6 @@ function Control:SetWrapMode() end
 function Control:SetText(t) self.text = t end
 function Control:GetText() return self.text end
 function Control:SetColor(r, g, b, a) self.color = { r, g, b, a } end
-function Control:SetAlpha(a) self.alpha = a end
 function Control:SetTexture(t) self.texture = t end
 function Control:SetTextureCoords() end
 function Control:SetDesaturation(d) self.desaturation = d end
