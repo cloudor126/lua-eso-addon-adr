@@ -364,6 +364,15 @@ break later (each of these caused real incident chains):
   design. `NormalOffset` is NOT the visible ring's position (ring and native
   digit are both centered on the control) - measure before deriving geometry
   from template offsets.
+- **Native size reads that break under bar scale** (actionbutton.lua): `SetCooldownPercentComplete`
+  sizes/positions the cooldown edge from `icon:GetDimensions()`, and `SetUltimateMeter` sets the
+  keyboard charge bar height from `slot:GetHeight()` - both scale-included. Layout replaces the
+  first with a local-dims version and PostHooks the second (state at scale 1 is identical to native).
+- **Mixed-size residue after a platform switch is real and recurring** (N3: slot=50, FlipCard=61 on
+  keyboard): the native chain is sometimes incomplete and the bounce animation's end size is the
+  gamepad constant (actionbutton.lua:633). `guardNativeFlipSize` (heartbeat, non-static presets)
+  re-applies the template when a visible native slot's FlipCard local width differs from the platform
+  value and no animation is playing.
 
 ### Debugging methodology (enforced by the maintainer, for good reason)
 
