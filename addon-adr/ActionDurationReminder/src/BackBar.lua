@@ -836,6 +836,8 @@ l.layoutStatic = function()
         -- 不能写死 swapX-5：否则 Layout 的偏移被覆盖，且间距变化时不跟随
         local m = layout.getMetrics()
         qs.slot:SetAnchor(RIGHT, ZO_ActionBar1, TOPLEFT, m.swapX - m.qsGap + m.qsOffsetX, m.swapY + swapH2 / 2 + m.qsOffsetY)
+        -- 单独比例：RIGHT 锚固定，与切手钮空隙/垂直居中不变(与 Layout 动态路径一致)
+        qs.slot:SetScale(m.qsScale)
         -- Q 键提示重父钉到槽底边外(与其他键位同基线，切手/原生刷新均不影响)
         l.pinQuickslotKeybind()
         l.quickslotPinned = true

@@ -24,6 +24,7 @@ local m = { l = l }
 ---@field qsOffsetX number 快捷栏相对原生锚点的横向偏移(条内局部 px；正=右)
 ---@field qsOffsetY number 快捷栏相对原生锚点的纵向偏移(条内局部 px)
 ---@field ultScale number 只保留一个大招时该按钮的比例(100 = 原生尺寸)
+---@field qsScale number 快捷栏按钮的比例(100 = 原生尺寸；固定右边中点，与切手钮空隙不变)
 
 ---扩展 adr.settings.SavedVars:本模块持久化字段
 ---@class adr.settings.SavedVars
@@ -32,11 +33,11 @@ local layoutSavedVarsDefaults = {
   barLayout = {
     keyboard = {
       scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0,
-      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100,
+      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100, qsScale = 100,
     },
     gamepad = {
       scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0,
-      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100,
+      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100, qsScale = 100,
     },
     dragHandle = true,
   },
@@ -92,7 +93,7 @@ l.getLayout = function(platform)
   end
   local p = sv.barLayout[platform]
   if type(p) ~= "table" then
-    p = { scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0, ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100 }
+    p = { scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0, ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100, qsScale = 100 }
     sv.barLayout[platform] = p
   end
   p.scale = p.scale or 100
@@ -104,6 +105,7 @@ l.getLayout = function(platform)
   p.qsOffsetX = p.qsOffsetX or 0
   p.qsOffsetY = p.qsOffsetY or 0
   p.ultScale = p.ultScale or 100
+  p.qsScale = p.qsScale or 100
   return p
 end
 
@@ -259,6 +261,7 @@ local SWAP_W_FALLBACK = 52
 ---@field bgShiftX number KeybindBG 横移(伴侣在场 -34)
 ---@field companion boolean 伙伴大招在场
 ---@field ultScale number 只保留一个大招时该按钮的比例(1 = 原生尺寸)
+---@field qsScale number 快捷栏按钮的比例(1 = 原生尺寸)
 
 ---可见跨度(相对切手钮左上角)：左 = 快捷栏(无伴侣)或挂在伙伴大招上的快捷栏，右 = 大招右缘。
 ---两次计算都用实测槽宽，零调整时跨度相等 → swapX 恒等于原生值
@@ -294,6 +297,7 @@ l.metrics = function(platform)
     anchorY = n.anchorY,
     companion = DoesUnitExist("companion") and HasActiveCompanion() or false,
     ultScale = (p.ultScale or 100) / 100,
+    qsScale = (p.qsScale or 100) / 100,
   }
   -- 槽宽实测(本地单位)：动态预设下 ADR 把手柄大招改成技能模板 64，常量会失真
   local b3 = ZO_ActionBar_GetButton(3)
@@ -372,6 +376,8 @@ l.applyBarLayout = function()
   end
   local qs = ZO_ActionBar_GetButton(nil, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
   if qs and qs.slot then
+    -- 单独比例：RIGHT 锚(右边中点)固定——与切手钮/伙伴大招的空隙不变，垂直居中不变
+    qs.slot:SetScale(m.qsScale)
     qs.slot:ClearAnchors()
     if m.companion and comp and comp.slot then
       qs.slot:SetAnchor(RIGHT, comp.slot, LEFT, -m.qsGapCompanion + m.qsOffsetX, m.qsOffsetY)
@@ -702,6 +708,31 @@ l.platformOptions = function(platform)
       disabled = layoutOwner,
     }
   end
+  local scaleSlider = function(name, field, isUlt)
+    local tip = text("Size of the quickslot button as a percentage of its default size; it grows upward, downward and to the left, keeping the gap to the weapon swap button")
+    if isUlt then
+      tip = text("Size of the single ultimate button as a percentage of its default size; it grows to the right, keeping the gap to its left neighbour (only with Keep Only One Ultimate Button)")
+    end
+    local label = text(name) .. text(platform == "keyboard" and " (Keyboard)" or " (Gamepad)")
+    return {
+      type = "slider",
+      reference = "ADRActionBar" .. field .. suffix,
+      name = label,
+      tooltip = tip,
+      min = ULT_SCALE_MIN,
+      max = ULT_SCALE_MAX,
+      step = 5,
+      getFunc = function()
+        return l.getLayout(platform)[field]
+      end,
+      setFunc = function(value)
+        l.getLayout(platform)[field] = value
+        afterChange()
+      end,
+      width = "half",
+      default = 100,
+    }
+  end
   return {
     {
       type = "header",
@@ -753,6 +784,7 @@ l.platformOptions = function(platform)
     offsetSlider("Ultimate Offset Y", "ultOffsetY", "vertical", true),
     offsetSlider("Quickslot Offset X", "qsOffsetX", "horizontal", false),
     offsetSlider("Quickslot Offset Y", "qsOffsetY", "vertical", false),
+    scaleSlider("Quickslot Scale", "qsScale", false),
     {
       type = "header",
       name = text("Action Bar Position"),
@@ -936,9 +968,9 @@ l.debugLines = function()
   local m = l.metrics()
   local p = l.getLayout()
   lines[#lines + 1] = string.format(
-    "[ADR] layout: gaps ability=%s ult=%s swapX=%.1f width=%.1f bgW=%.1f companion=%s | set gap+%d ult(%+d,%+d) qs(%+d,%+d) ultScale=%d%%",
+    "[ADR] layout: gaps ability=%s ult=%s swapX=%.1f width=%.1f bgW=%.1f companion=%s | set gap+%d ult(%+d,%+d) qs(%+d,%+d) ultScale=%d%% qsScale=%d%%",
     fmt(m.abilityGap), fmt(m.ultGap), m.swapX, m.width, m.bgWidth, tostring(m.companion),
-    p.gapDelta or 0, p.ultOffsetX or 0, p.ultOffsetY or 0, p.qsOffsetX or 0, p.qsOffsetY or 0, p.ultScale or 100)
+    p.gapDelta or 0, p.ultOffsetX or 0, p.ultOffsetY or 0, p.qsOffsetX or 0, p.qsOffsetY or 0, p.ultScale or 100, p.qsScale or 100)
   -- 实际锚点(谁覆盖了谁一目了然)：期望 swap TL->bar:TL@swapX,swapY；s3 L->swap:R@gap,0；
   -- s8 L->s7:R@ultGap,ultY；qs R->swap:L@-qsGap+qsX,qsY(静态钉扎时 R->bar:TL)
   local b7 = ZO_ActionBar_GetButton(7)
