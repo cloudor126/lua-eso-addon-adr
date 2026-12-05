@@ -183,6 +183,7 @@ l.checkAbilityIdAndNameOk = function(abilityId, abilityName)
   -- check white list
   local keywords = l.getSavedVars().coreKeyWords:lower()
   local checked = false
+  ---@type boolean|integer|nil
   local checkOk = false
   for line in keywords:gmatch("[^\r\n]+") do
     line = line:match("^%s*(.-)%s*$")
@@ -225,6 +226,7 @@ l.checkAbilityIdAndNameOk = function(abilityId, abilityName)
   for line in keywords:gmatch("[^\r\n]+") do
     line = line:match("^%s*(.-)%s*$")
     if line and #line > 0 then
+      ---@type boolean|integer|nil
       local match = false
       if line:match("^%d+$") then
         local id = tonumber(line)

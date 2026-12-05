@@ -124,6 +124,7 @@ local disabledTimeoutAbilityIds = {
 l.shouldShowAbility = function(ability)
   local keywords = l.getSavedVars().alertKeyWords:lower()
   local checked = false
+  ---@type boolean|integer|nil
   local checkOk = false
   for line in keywords:gmatch("[^\r\n]+") do
     line = line:match("^%s*(.-)%s*$")
