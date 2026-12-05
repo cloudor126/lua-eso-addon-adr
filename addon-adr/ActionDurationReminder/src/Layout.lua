@@ -534,6 +534,53 @@ l.installSwapAnimStyle = function()
   if ActionButton and ActionButton.ApplySwapAnimationStyle ~= l.swapAnimStyle then
     ActionButton.ApplySwapAnimationStyle = l.swapAnimStyle
   end
+  l.installScaleInsensitiveOverrides()
+end
+
+---原生 SetCooldownPercentComplete 用含 scale 的 icon:GetDimensions() 定冷却边框的宽与纵偏移，
+---整条缩放后边框放大且下移溢出。按局部尺寸重写(scale=1 时与原生逐位等价)
+---@type fun(self: table, percentComplete: number?)
+l.cooldownPercentComplete = function(self, percentComplete)
+  local percent = percentComplete or 1
+  local iconWidth, iconHeight = self.icon:GetDimensions()
+  local scale = self.icon:GetScale() or 1
+  iconWidth, iconHeight = iconWidth / scale, iconHeight / scale
+  local offsetY = (1 - percent) * iconHeight
+  self.cooldownEdge:SetSimpleAnchor(self.icon, 0, offsetY)
+  self.cooldownEdge:SetWidth(iconWidth)
+end
+
+---原生 SetUltimateMeter 用含 scale 的 slot:GetHeight() 算键盘充能条高度(整条缩放后条高
+---成倍溢出)。PostHook 在原生算完后按局部槽高重算条高与前沿位置；只处理“未满且显示中”
+---的分支(满时原生已隐藏充能条)
+---@type fun(self: table, ultimateCount: number)
+l.fixUltimateMeterHeight = function(self, ultimateCount)
+  local barTexture = self.slot:GetNamedChild("UltimateBar")
+  local leadingEdge = self.slot:GetNamedChild("LeadingEdge")
+  local max = self.currentUltimateMax or 0
+  if not barTexture or not leadingEdge or max <= 0 or ultimateCount >= max then
+    return
+  end
+  if barTexture:IsHidden() then
+    return
+  end
+  local _, h = l.localDims(self.slot)
+  local yOffset = math.floor(h * (1 - ultimateCount / max))
+  barTexture:SetHeight(yOffset)
+  leadingEdge:ClearAnchors()
+  leadingEdge:SetAnchor(TOPLEFT, nil, TOPLEFT, 0, yOffset - 5)
+  leadingEdge:SetAnchor(TOPRIGHT, nil, TOPRIGHT, 0, yOffset - 5)
+end
+
+---@type fun()
+l.installScaleInsensitiveOverrides = function()
+  if ActionButton and ActionButton.SetCooldownPercentComplete ~= l.cooldownPercentComplete then
+    ActionButton.SetCooldownPercentComplete = l.cooldownPercentComplete
+  end
+  if ActionButton and ZO_PostHook and not l.ultMeterHooked then
+    ZO_PostHook(ActionButton, "SetUltimateMeter", l.fixUltimateMeterHeight)
+    l.ultMeterHooked = true
+  end
 end
 
 --========================================
