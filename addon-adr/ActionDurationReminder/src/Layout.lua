@@ -18,14 +18,26 @@ local m = { l = l }
 ---@field scale number 整条缩放(原生尺寸的 %)
 ---@field offsetX number 相对原生锚点位置的屏幕像素偏移(正=右；不随缩放)
 ---@field offsetY number 相对原生锚点位置的屏幕像素偏移(正=下；不随缩放)
+---@field gapDelta number 槽间额外间距(条内局部 px，随整条缩放；叠加在原生 2/10 上)
+---@field ultOffsetX number 大招相对原生锚点的横向偏移(条内局部 px)
+---@field ultOffsetY number 大招相对原生锚点的纵向偏移(条内局部 px)
+---@field qsOffsetX number 快捷栏相对原生锚点的横向偏移(条内局部 px；正=右)
+---@field qsOffsetY number 快捷栏相对原生锚点的纵向偏移(条内局部 px)
+---@field ultScale number 只保留一个大招时该按钮的比例(100 = 原生尺寸)
 
 ---扩展 adr.settings.SavedVars:本模块持久化字段
 ---@class adr.settings.SavedVars
 ---@field barLayout? { keyboard: adr.layout.PlatformLayout, gamepad: adr.layout.PlatformLayout, dragHandle: boolean }
 local layoutSavedVarsDefaults = {
   barLayout = {
-    keyboard = { scale = 100, offsetX = 0, offsetY = 0 },
-    gamepad = { scale = 100, offsetX = 0, offsetY = 0 },
+    keyboard = {
+      scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0,
+      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100,
+    },
+    gamepad = {
+      scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0,
+      ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100,
+    },
     dragHandle = true,
   },
 }
@@ -33,12 +45,15 @@ local layoutSavedVarsDefaults = {
 ---Layout模块公开表(addon.register("Layout#M"))
 ---@class adr.layout.M
 ---@field getLayout? fun(platform?: string): adr.layout.PlatformLayout 当前(或指定)平台的设置表
+---@field getMetrics? fun(platform?: string): adr.layout.Metrics 原生布局常量+用户调整(唯一真相)
 ---@field getScaleOwner? fun(platform?: string): string? "azurah" 或 nil
 ---@field getPositionOwner? fun(platform?: string): string? "azurah" | "bui" 或 nil
 ---@field localDims? fun(control: Control): number, number 去掉 scale 的本地尺寸
 ---@field barScale? fun(): number ZO_ActionBar1 的实时有效缩放(不论谁设置的)
 ---@field apply? fun()
 ---@field submenuOption? fun(): table LAM 子菜单项(由 Bar 模块挂进 Bar 组)
+---@field ultScaleOption? fun(platform: string): table 大招比例滑条(放在“只保留一个大招”下方)
+---@field onLayoutChange? fun(fn: fun()) 注册布局变化回调(间距/偏移/平台/伴侣/只保留开关变化时触发)
 ---@field debugLines? fun(): string[] /adrbackbar 用的探测行
 
 --========================================
@@ -49,6 +64,9 @@ local EVENT_NAME = "ADRLayout"
 local NATIVE_ANCHOR_Y = { keyboard = 0, gamepad = -25 }
 local SCALE_MIN, SCALE_MAX = 50, 200
 local OFFSET_LIMIT = 600
+local OFFSET_LIMIT_X, OFFSET_LIMIT_Y = 200, 100
+local GAP_DELTA_MIN, GAP_DELTA_MAX = -20, 60
+local ULT_SCALE_MIN, ULT_SCALE_MAX = 100, 200
 ---夹取：整条至少各边留这么多像素在屏内(同 FAB 的 20px 边距)
 local SCREEN_MARGIN = 20
 ---衬底相对动作条包围盒的外扩
@@ -74,12 +92,18 @@ l.getLayout = function(platform)
   end
   local p = sv.barLayout[platform]
   if type(p) ~= "table" then
-    p = { scale = 100, offsetX = 0, offsetY = 0 }
+    p = { scale = 100, offsetX = 0, offsetY = 0, gapDelta = 0, ultOffsetX = 0, ultOffsetY = 0, qsOffsetX = 0, qsOffsetY = 0, ultScale = 100 }
     sv.barLayout[platform] = p
   end
   p.scale = p.scale or 100
   p.offsetX = p.offsetX or 0
   p.offsetY = p.offsetY or 0
+  p.gapDelta = p.gapDelta or 0
+  p.ultOffsetX = p.ultOffsetX or 0
+  p.ultOffsetY = p.ultOffsetY or 0
+  p.qsOffsetX = p.qsOffsetX or 0
+  p.qsOffsetY = p.qsOffsetY or 0
+  p.ultScale = p.ultScale or 100
   return p
 end
 
@@ -88,6 +112,9 @@ end
 ---@type fun(platform?: string): string?
 l.getScaleOwner = function(platform)
   platform = platform or l.platform()
+  if FancyActionBar then
+    return "fab"
+  end
   if Azurah and type(Azurah.db) == "table" and type(Azurah.db.uiData) == "table" then
     local t = Azurah.db.uiData[platform]
     if type(t) == "table" and t.ZO_ActionBar1 ~= nil then
@@ -168,6 +195,7 @@ l.apply = function()
     bar:SetAnchor(BOTTOM, GuiRoot, BOTTOM, ox, NATIVE_ANCHOR_Y[l.platform()] + oy)
   end
   l.applySwapTextOffset(l.barScale())
+  l.applyBarLayout()
   l.refreshHandle()
 end
 
@@ -191,6 +219,176 @@ end
 l.barScale = function()
   local bar = ZO_ActionBar1
   return bar and bar:GetScale() or 1
+end
+
+--========================================
+--        整条内部布局(间距 / 大招 / 快捷栏)
+--========================================
+---原生布局常量(actionbar.lua KEYBOARD/GAMEPAD_CONSTANTS 与 SetCompanionAnchors)
+---键：槽宽(键盘 50/50，手柄技能 64、大招模板 70)、槽间距、大招间距、切手钮位置、
+---条宽、快捷栏到切手钮/伙伴大招的间距、KeybindBG 宽、伴侣在场时 BG 宽/横移
+local METRICS_NATIVE = {
+  keyboard = {
+    ability = 50, ult = 50, abilityGap = 2, ultGap = 62, swapX = 59, swapY = -4, anchorY = 0, width = 483,
+    qsGap = 5, qsGapCompanion = 18, bgWidth = 512,
+  },
+  gamepad = {
+    ability = 64, ult = 70, abilityGap = 10, ultGap = 65, swapX = 61, swapY = 4, anchorY = -25, width = 606,
+    qsGap = 5, qsGapCompanion = 45, bgWidth = 512,
+  },
+}
+local BG_COMPANION_WIDTH = 580
+local BG_COMPANION_SHIFT_X = -34
+local SWAP_W_FALLBACK = 52
+
+---@class adr.layout.Metrics
+---@field ability number 技能槽本地宽
+---@field ult number 大招本地宽
+---@field abilityGap number 槽间距(含用户增量)
+---@field ultGap number 大招间距(含用户横向偏移)
+---@field ultOffsetY number
+---@field qsOffsetX number
+---@field qsOffsetY number
+---@field qsGap number 快捷栏到切手钮的间距
+---@field qsGapCompanion number 快捷栏到伙伴大招的间距
+---@field swapX number 切手钮 X(已按可见跨度重新居中)
+---@field swapY number
+---@field anchorY number 原生锚点 Y
+---@field width number 动作条宽(含间距增量)
+---@field bgWidth number KeybindBG 宽
+---@field bgShiftX number KeybindBG 横移(伴侣在场 -34)
+---@field companion boolean 伙伴大招在场
+---@field ultScale number 只保留一个大招时该按钮的比例(1 = 原生尺寸)
+
+---可见跨度(相对切手钮左上角)：左 = 快捷栏(无伴侣)或挂在伙伴大招上的快捷栏，右 = 大招右缘。
+---两次计算都用实测槽宽，零调整时跨度相等 → swapX 恒等于原生值
+---@type fun(ability: number, ult: number, gap: number, u: number, qsX: number, qsGapC: number, companion: boolean, swapW: number): number, number
+local function span(ability, ult, gap, u, qsX, qsGapC, companion, swapW)
+  local right = swapW + 5 * ability + 5 * gap + u + ult
+  local left
+  if companion then
+    left = swapW + gap - u - ult - qsGapC + qsX - ability
+  else
+    left = -qsGapC + qsX - ability
+  end
+  return left, right
+end
+
+---原生常量 + 用户调整 = 唯一真相(BackBar 的 platformOffsets 也从这里读)
+---@type fun(platform?: string): adr.layout.Metrics
+l.metrics = function(platform)
+  platform = platform or l.platform()
+  local n = METRICS_NATIVE[platform] or METRICS_NATIVE.keyboard
+  local p = l.getLayout(platform)
+  local m = {
+    ability = n.ability,
+    ult = n.ult,
+    abilityGap = n.abilityGap + (p.gapDelta or 0),
+    ultGap = n.ultGap + (p.ultOffsetX or 0),
+    ultOffsetY = p.ultOffsetY or 0,
+    qsOffsetX = p.qsOffsetX or 0,
+    qsOffsetY = p.qsOffsetY or 0,
+    qsGap = n.qsGap,
+    qsGapCompanion = n.qsGapCompanion,
+    swapY = n.swapY,
+    anchorY = n.anchorY,
+    companion = DoesUnitExist("companion") and HasActiveCompanion() or false,
+    ultScale = (p.ultScale or 100) / 100,
+  }
+  -- 槽宽实测(本地单位)：动态预设下 ADR 把手柄大招改成技能模板 64，常量会失真
+  local b3 = ZO_ActionBar_GetButton(3)
+  local b8 = ZO_ActionBar_GetButton(8)
+  local swap = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
+  if b3 and b3.slot then
+    m.ability = (l.localDims(b3.slot))
+  end
+  if b8 and b8.slot then
+    m.ult = (l.localDims(b8.slot))
+  end
+  local swapW = SWAP_W_FALLBACK
+  if swap then
+    swapW = (l.localDims(swap))
+  end
+  -- 重新居中：间距/偏移改变可见跨度时，保持原生(零调整、无伴侣)的视觉中心不动
+  local ln, rn = span(m.ability, m.ult, n.abilityGap, n.ultGap, 0, n.qsGap, false, swapW)
+  local le, ri = span(m.ability, m.ult, m.abilityGap, m.ultGap, m.qsOffsetX,
+    m.companion and n.qsGapCompanion or n.qsGap, m.companion, swapW)
+  local center = n.swapX + (ln + rn) / 2
+  m.swapX = center - (le + ri) / 2
+  m.width = (ri - le) + (n.width - (rn - ln))
+  m.bgWidth = (m.companion and BG_COMPANION_WIDTH or n.bgWidth) + (m.width - n.width)
+  m.bgShiftX = m.companion and BG_COMPANION_SHIFT_X or 0
+  return m
+end
+
+---重锚整条内部链(同原生 ApplyStyle/SetCompanionAnchors 的锚型，改用 metrics)：
+---槽 3-7 链式 LEFT→前槽 RIGHT，大招 LEFT→槽 7 RIGHT(+用户纵移)，伙伴大招 RIGHT→槽 3 LEFT，
+---快捷栏 RIGHT→切手钮/伙伴大招 LEFT，KeybindBG 尺寸/居中。FAB 自己管整条，跳过
+---@type fun()
+l.applyBarLayout = function()
+  local bar = ZO_ActionBar1
+  if not bar or FancyActionBar then
+    return
+  end
+  local m = l.metrics()
+  local swap = bar:GetNamedChild("WeaponSwap")
+  if not swap then
+    return
+  end
+  bar:SetWidth(m.width)
+  swap:ClearAnchors()
+  swap:SetAnchor(TOPLEFT, bar, TOPLEFT, m.swapX, m.swapY)
+  local prev = swap
+  for slotNum = 3, 7 do
+    local b = ZO_ActionBar_GetButton(slotNum)
+    if b and b.slot then
+      b.slot:ClearAnchors()
+      b.slot:SetAnchor(LEFT, prev, RIGHT, m.abilityGap, 0)
+      prev = b.slot
+    end
+  end
+  -- 静态+只保留一个大招：原生 8 号槽由 BackBar 锚到两栏中线(不挂原生链，否则随切手滑动
+  -- 动画游走)，此处对它让位。运行时查询(BackBar 在 Layout 之后加载)
+  local backBar = addon.load("BackBar#M")
+  local staticSingle = backBar ~= nil and backBar.isUltSingle ~= nil and backBar.isUltSingle()
+    and backBar.isStaticNativeHidden ~= nil and backBar.isStaticNativeHidden()
+  local b8 = ZO_ActionBar_GetButton(8)
+  if b8 and b8.slot then
+    local single = backBar ~= nil and backBar.isUltSingle ~= nil and backBar.isUltSingle()
+    local s = single and m.ultScale or 1
+    b8.slot:SetScale(s)
+    if not staticSingle then
+      -- 单独比例：LEFT 锚(左边中点)固定——与左侧槽位的空隙不变，向右/上/下生长
+      b8.slot:ClearAnchors()
+      b8.slot:SetAnchor(LEFT, prev, RIGHT, m.ultGap, m.ultOffsetY)
+    end
+  end
+  local b3 = ZO_ActionBar_GetButton(3)
+  local comp = ZO_ActionBar_GetButton(8, HOTBAR_CATEGORY_COMPANION)
+  if comp and comp.slot and b3 and b3.slot then
+    comp.slot:ClearAnchors()
+    comp.slot:SetAnchor(RIGHT, b3.slot, LEFT, -m.ultGap, 0)
+  end
+  local qs = ZO_ActionBar_GetButton(nil, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
+  if qs and qs.slot then
+    qs.slot:ClearAnchors()
+    if m.companion and comp and comp.slot then
+      qs.slot:SetAnchor(RIGHT, comp.slot, LEFT, -m.qsGapCompanion + m.qsOffsetX, m.qsOffsetY)
+    else
+      qs.slot:SetAnchor(RIGHT, swap, LEFT, -m.qsGap + m.qsOffsetX, m.qsOffsetY)
+    end
+  end
+  local bg = bar:GetNamedChild("KeybindBG")
+  if bg then
+    bg:SetDimensions(m.bgWidth, 64)
+    bg:ClearAnchors()
+    bg:SetAnchor(BOTTOM, nil, BOTTOM, m.bgShiftX, 0)
+  end
+  -- 通知消费者(BackBar 重跑当前预设布局：静态克隆行与快捷栏钉扎不随原生槽自动跟随)。
+  -- 生产者侧事件，取代逐拍轮询签名
+  for i = 1, #l.layoutListeners do
+    l.layoutListeners[i]()
+  end
 end
 
 --========================================
@@ -351,6 +549,9 @@ end
 ---设置同时显示，接管状态按各自平台分别说明；无接管时给一句中性的用法说明
 ---@type fun(): string
 l.statusText = function()
+  if FancyActionBar then
+    return addon.text("ADR layout: FancyActionBar is managing the action bar. ADR's size, position and spacing options are disabled.")
+  end
   local parts = {}
   for i = 1, #PLATFORMS do
     local platform = PLATFORMS[i]
@@ -395,6 +596,7 @@ l.notifyOwnerOnce = function()
   l.notified[owner] = true
   local key = owner == "azurah"
       and "ADR: Azurah is managing the action bar's size and position; ADR's size and position options are disabled."
+    or owner == "fab" and "ADR: FancyActionBar is managing the action bar; ADR's size, position and spacing options are disabled."
     or "ADR: BUI is managing the action bar's position; ADR's position options are disabled."
   d("[ADR] " .. addon.text(key))
 end
@@ -414,11 +616,43 @@ l.platformOptions = function(platform)
   local positionOwner = function()
     return l.getPositionOwner(platform) ~= nil
   end
+  -- 条内布局(间距/大招/快捷栏偏移)只在不自管整条的插件(FAB)面前让位
+  local layoutOwner = function()
+    return l.getScaleOwner(platform) == "fab"
+  end
   local afterChange = function()
     if isCurrent() then
       l.apply()
     end
     l.refreshMenu()
+  end
+  -- 条内偏移滑条(大招/快捷栏 X/Y)：条内局部 px，随整条缩放
+  local offsetSlider = function(name, field, axis, isUlt)
+    local ultTip = text("Offset from the default ultimate position in bar pixels (scales with the bar)")
+    local qsTip = text("Offset from the default quickslot position in bar pixels (scales with the bar)")
+    local dirTip = text("positive values move right")
+    if axis == "vertical" then
+      dirTip = text("positive values move down")
+    end
+    return {
+      type = "slider",
+      reference = "ADRActionBar" .. field .. suffix,
+      name = text(name),
+      tooltip = (isUlt and ultTip or qsTip) .. "; " .. dirTip,
+      min = axis == "horizontal" and -OFFSET_LIMIT_X or -OFFSET_LIMIT_Y,
+      max = axis == "horizontal" and OFFSET_LIMIT_X or OFFSET_LIMIT_Y,
+      step = 1,
+      getFunc = function()
+        return l.getLayout(platform)[field]
+      end,
+      setFunc = function(value)
+        l.getLayout(platform)[field] = value
+        afterChange()
+      end,
+      width = "half",
+      default = 0,
+      disabled = layoutOwner,
+    }
   end
   return {
     {
@@ -443,6 +677,37 @@ l.platformOptions = function(platform)
       width = "full",
       default = 100,
       disabled = scaleOwner,
+    },
+    {
+      type = "slider",
+      reference = "ADRActionBarGap" .. suffix,
+      name = text("Button Spacing"),
+      tooltip = text("Extra gap between adjacent slots in bar pixels (scales with the bar); 0 keeps the default spacing"),
+      min = GAP_DELTA_MIN,
+      max = GAP_DELTA_MAX,
+      step = 1,
+      getFunc = function()
+        return l.getLayout(platform).gapDelta
+      end,
+      setFunc = function(value)
+        l.getLayout(platform).gapDelta = value
+        afterChange()
+      end,
+      width = "full",
+      default = 0,
+      disabled = layoutOwner,
+    },
+    {
+      type = "header",
+      name = text("Ultimate & Quickslot Position"),
+    },
+    offsetSlider("Ultimate Offset X", "ultOffsetX", "horizontal", true),
+    offsetSlider("Ultimate Offset Y", "ultOffsetY", "vertical", true),
+    offsetSlider("Quickslot Offset X", "qsOffsetX", "horizontal", false),
+    offsetSlider("Quickslot Offset Y", "qsOffsetY", "vertical", false),
+    {
+      type = "header",
+      name = text("Action Bar Position"),
     },
     {
       type = "slider",
@@ -497,6 +762,38 @@ l.platformOptions = function(platform)
   }
 end
 
+---“只保留一个大招按钮”时的按钮比例滑条(半宽，按平台)：由 Bar 模块放在该选项正下方
+---@type fun(platform: string): table
+l.ultScaleOption = function(platform)
+  local text = addon.text
+  local suffix = platform == "keyboard" and "Keyboard" or "Gamepad"
+  return {
+    type = "slider",
+    reference = "ADRActionBarUltScale" .. suffix,
+    name = text(platform == "keyboard" and "Ultimate Scale (Keyboard)" or "Ultimate Scale (Gamepad)"),
+    tooltip = text("Size of the single ultimate button as a percentage of its default size; it grows to the right, keeping the gap to its left neighbour (only with Keep Only One Ultimate Button)"),
+    min = ULT_SCALE_MIN,
+    max = ULT_SCALE_MAX,
+    step = 5,
+    getFunc = function()
+      return l.getLayout(platform).ultScale
+    end,
+    setFunc = function(value)
+      l.getLayout(platform).ultScale = value
+      if platform == l.platform() then
+        l.apply()
+      end
+      l.refreshMenu()
+    end,
+    width = "half",
+    default = 100,
+    disabled = function()
+      local backBar = addon.load("BackBar#M")
+      return not (backBar and backBar.isUltSingle and backBar.isUltSingle())
+    end,
+  }
+end
+
 ---@type fun(): table
 l.submenuOption = function()
   local text = addon.text
@@ -540,6 +837,26 @@ local function fmt(v)
   return v and string.format("%.2f", v) or "?"
 end
 
+---锚点描述：相对谁、点→点、偏移(本地单位)。点常量是位掩码(上1 左2 下4 右8)
+local POINT_NAMES = { [1] = "T", [2] = "L", [3] = "TL", [4] = "B", [6] = "BL", [8] = "R", [9] = "TR", [12] = "BR", [128] = "C" }
+
+---@type fun(c: Control?): string
+local function anchorDesc(c)
+  if not c then
+    return "?"
+  end
+  local valid, point, relTo, relPoint, ox, oy = c:GetAnchor(0)
+  if not valid then
+    return "none"
+  end
+  local name = relTo and relTo.GetName and relTo:GetName() or "?"
+  if name == "" then
+    name = "(anon)"
+  end
+  return string.format("%s->%s:%s@%s,%s", POINT_NAMES[point] or tostring(point), name,
+    POINT_NAMES[relPoint] or tostring(relPoint), fmt(ox), fmt(oy))
+end
+
 ---@type fun(): string[]
 l.debugLines = function()
   local bar = ZO_ActionBar1
@@ -568,6 +885,20 @@ l.debugLines = function()
       "[ADR] layout: slot3 flipcard screenW=%s scale=%s (anim uses local W=%s; swap weapons at 150%% to eyeball)",
       fmt(w), fmt(b3.flipCard:GetScale()), fmt((l.localDims(b3.flipCard))))
   end
+  local m = l.metrics()
+  local p = l.getLayout()
+  lines[#lines + 1] = string.format(
+    "[ADR] layout: gaps ability=%s ult=%s swapX=%.1f width=%.1f bgW=%.1f companion=%s | set gap+%d ult(%+d,%+d) qs(%+d,%+d) ultScale=%d%%",
+    fmt(m.abilityGap), fmt(m.ultGap), m.swapX, m.width, m.bgWidth, tostring(m.companion),
+    p.gapDelta or 0, p.ultOffsetX or 0, p.ultOffsetY or 0, p.qsOffsetX or 0, p.qsOffsetY or 0, p.ultScale or 100)
+  -- 实际锚点(谁覆盖了谁一目了然)：期望 swap TL->bar:TL@swapX,swapY；s3 L->swap:R@gap,0；
+  -- s8 L->s7:R@ultGap,ultY；qs R->swap:L@-qsGap+qsX,qsY(静态钉扎时 R->bar:TL)
+  local b7 = ZO_ActionBar_GetButton(7)
+  local b8 = ZO_ActionBar_GetButton(8)
+  local qs = ZO_ActionBar_GetButton(nil, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
+  lines[#lines + 1] = "[ADR] layout: anchors swap=" .. anchorDesc(swap) .. " s3=" .. anchorDesc(slot3)
+    .. " s8=" .. anchorDesc(b8 and b8.slot) .. " s7=" .. anchorDesc(b7 and b7.slot)
+    .. " qs=" .. anchorDesc(qs and qs.slot)
   return lines
 end
 
@@ -584,6 +915,10 @@ l.onStart = function()
   end)
   EM:RegisterForEvent(EVENT_NAME, EVENT_SCREEN_RESIZED, function()
     l.apply()
+  end)
+  -- 伙伴大招显隐时原生 SetCompanionAnchors 重锚快捷栏与 KeybindBG：我们后注册、后执行，重锚回 metrics
+  EM:RegisterForEvent(EVENT_NAME, EVENT_ACTIVE_COMPANION_STATE_CHANGED, function()
+    l.applyBarLayout()
   end)
   -- 平台切换：原生 ApplyStyle(先注册)重锚后，这里按新平台的设置重放(创建时也立即执行一次)
   if ZO_PlatformStyle then
@@ -604,12 +939,22 @@ end
 --        m
 --========================================
 m.getLayout = l.getLayout
+m.getMetrics = l.metrics
 m.getScaleOwner = l.getScaleOwner
 m.getPositionOwner = l.getPositionOwner
 m.localDims = l.localDims
 m.barScale = l.barScale
 m.apply = l.apply
 m.submenuOption = l.submenuOption
+m.ultScaleOption = l.ultScaleOption
+
+---@type fun(fn: fun())
+l.layoutListeners = {}
+m.onLayoutChange = function(fn)
+  if type(fn) == "function" then
+    table.insert(l.layoutListeners, fn)
+  end
+end
 m.debugLines = l.debugLines
 
 --========================================

@@ -39,6 +39,8 @@ local m = { l = l }
 ---@field setSlotsVisible? fun(visibleMap: table<number, boolean>|nil)
 ---@field getActiveSlotControl? fun(slotNum: number): Control|nil
 ---@field isStaticNativeHidden? fun(): boolean
+---@field isUltSingle? fun(): boolean 只保留一个大招按钮(原生 8 号槽)时为 true
+---@field fullRelayout? fun()
 ---@field refreshShiftRow? fun()
 ---@field setShiftRowHidden? fun(hidden: boolean)
 ---@field updateStyle? fun()
@@ -54,10 +56,12 @@ local ROW_GAP_Y = 4
 ---@class adr.settings.SavedVars
 ---@field backBarDimAlpha? number
 ---@field backBarDesaturation? number
+---@field barSingleUlt? boolean 只保留一个大招按钮(原生 8 号槽)
 ---@type adr.settings.SavedVars
 local backBarSavedVarsDefaults = {
   backBarDimAlpha = 50,
   backBarDesaturation = 50,
+  barSingleUlt = false,
 }
 
 ---@type boolean 静态预设下原生条是否被拍升(退出/切回动态时需还原)
@@ -139,14 +143,12 @@ l.inactiveHotbar = function()
   return nil
 end
 
----平台相关的按钮间距(与原生 KEYBOARD/GAMEPAD_CONSTANTS 对齐)
----返回：技能间距, 大招间距, 行间隙, 切手按钮默认锚X, 切手按钮默认锚Y
+---平台相关的按钮间距：从 Layout.metrics 读取(原生常量 + 用户间距/偏移，唯一真相)
+---返回：技能间距, 大招间距, 行间隙, 切手按钮锚X(已按可见跨度居中), 切手按钮锚Y
 ---@type fun(): number, number, number, number, number
 l.platformOffsets = function()
-  if IsInGamepadPreferredMode() then
-    return 10, 65, 6, 61, 4
-  end
-  return 2, 62, ROW_GAP_Y, 59, -4
+  local m = layout.getMetrics()
+  return m.abilityGap, m.ultGap, IsInGamepadPreferredMode() and 6 or ROW_GAP_Y, m.swapX, m.swapY
 end
 
 ---是否佩戴 Oakensoul(无副武器条)
@@ -154,6 +156,13 @@ end
 l.hasOakensoul = function()
   return GetItemLinkIcon(GetItemLink(BAG_WORN, EQUIP_SLOT_RING1)):find("oakensoul") ~= nil
     or GetItemLinkIcon(GetItemLink(BAG_WORN, EQUIP_SLOT_RING2)):find("oakensoul") ~= nil
+end
+
+---“只保留一个大招按钮”：两行的大招克隆隐藏，唯一的大招是原生 8 号槽(固定在原生位置，
+---内容随激活栏切换，受 Layout 的位置/缩放选项控制)
+---@type fun(): boolean
+l.singleUlt = function()
+  return l.getSavedVars().barSingleUlt == true
 end
 
 ---隐藏克隆大招按钮上的原生装饰：永远藏的(充能条/填充动画)与随角色显隐的
@@ -315,7 +324,7 @@ end
 ---须由调用方把关)；数字重锚到按钮右侧，避免与底部计时数字重叠
 ---@type fun(button: table)
 l.showUltNumber = function(button)
-  if button.slot.slotNum ~= 8 then
+  if button.slot.slotNum ~= 8 or l.singleUlt() then
     return
   end
   if button.countText then
@@ -491,9 +500,6 @@ end
 
 ---@type fun()
 l.pinKeybinds = function()
-  if l.keybindsPinned then
-    return
-  end
   local weaponSwap = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
   if not weaponSwap then
     return
@@ -504,9 +510,12 @@ l.pinKeybinds = function()
   -- 该位置被副手 twin 行占据，内嵌即重叠)；键盘原生+1本就在边外
   local textOff = IsInGamepadPreferredMode() and 2 or 1
   local swapW, swapH = layout.localDims(weaponSwap)
+  -- 已钉扎时重算坐标(间距/偏移变化后跟随)：重父后 GetNamedChild 查不到，用保存的引用
+  local pinned = l.pinnedKeybindTexts or {}
   for slotNum = 3, 8 do
     local nb = ZO_ActionBar_GetButton(slotNum)
-    local text = nb and nb.slot and nb.slot:GetNamedChild("ButtonText")
+    local entry = pinned[slotNum]
+    local text = entry and entry.text or (nb and nb.slot and nb.slot:GetNamedChild("ButtonText"))
     if text then
       local isUlt = slotNum == 8
       local w = isUlt and dims.ult or dims.ability
@@ -515,16 +524,28 @@ l.pinKeybinds = function()
             or ((slotNum - 3) * (dims.ability + abilityGap)))
         + w / 2
       local y = swapY + swapH / 2 + w / 2 + textOff
+      if isUlt and l.singleUlt() then
+        -- 唯一大招固定在两栏中线(见 anchorNativeUltStatic)，键位提示跟到其底边；
+        -- 横坐标跟随放大后的中心(左边中点固定，向右生长)
+        local m = layout.getMetrics()
+        local cy = m.swapY + swapH / 2 - l.rowSeparation() / 2 + m.ultOffsetY
+        x = x - w / 2 + w * m.ultScale / 2
+        y = cy + w * m.ultScale / 2 + textOff
+      end
       -- 重父到 ZO_ActionBar1：静态下原生槽被隐藏，子控件需独立父级才能保持可见。
       -- 重父后 GetNamedChild 查不到(不再是子控件)，必须保存引用供还原使用；
       -- x,y 一并存——ATC 守卫检测到锚被模板重放篡改时精确恢复
-      l.pinnedKeybindTexts = l.pinnedKeybindTexts or {}
-      l.pinnedKeybindTexts[slotNum] = { text = text, slot = nb.slot, x = x, y = y }
-      text:SetParent(ZO_ActionBar1)
+      entry = entry or { text = text, slot = nb.slot }
+      entry.x, entry.y = x, y
+      pinned[slotNum] = entry
+      if text:GetParent() ~= ZO_ActionBar1 then
+        text:SetParent(ZO_ActionBar1)
+      end
       text:ClearAnchors()
       text:SetAnchor(TOP, ZO_ActionBar1, TOPLEFT, x, y)
     end
   end
+  l.pinnedKeybindTexts = pinned
   l.keybindsPinned = true
 end
 
@@ -569,7 +590,8 @@ l.staticSwapSaved = {}
 l.suppressNativeFlip = function()
   for slotNum = 3, 8 do
     local nb = ZO_ActionBar_GetButton(slotNum)
-    if nb and nb.hotbarSwapAnimation and not l.staticSwapSaved[slotNum] then
+    if nb and nb.hotbarSwapAnimation and not l.staticSwapSaved[slotNum]
+      and not (slotNum == 8 and l.singleUlt()) then
       l.staticSwapSaved[slotNum] = nb.hotbarSwapAnimation
       if not nb.adrEmptyTimeline then
         nb.adrEmptyTimeline = ANIMATION_MANAGER:CreateTimeline()
@@ -695,6 +717,45 @@ l.layoutStaticRow = function(set, centerY, dims, abilityGap, ultGap, swapX, swap
   end
 end
 
+---只保留一个大招(静态)：原生 8 号槽锚到动作条，左边缘与克隆行的大招列一致(同 layoutStaticRow
+---的公式：左边缘 = 链起点 + 间距 + 5 槽 4 距 + 大招间距)，Y = 两栏纵向中线 + 用户纵移；
+---LEFT 锚(左边中点)固定：单独比例(ultScale)向右/上/下生长，与左侧空隙不变。
+---Layout.applyBarLayout 对本槽让位(静态+只保留时不重走原生链)
+---@type fun(abilityGap: number, ultGap: number, swapX: number, swapW: number, dims: table)
+l.anchorNativeUltStatic = function(abilityGap, ultGap, swapX, swapW, dims)
+  local nb = ZO_ActionBar_GetButton(8)
+  if not nb or not nb.slot then
+    return
+  end
+  local m = layout.getMetrics()
+  local weaponSwap = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
+  local swapH = weaponSwap and select(2, layout.localDims(weaponSwap)) or 58
+  local leftX = swapX + swapW + abilityGap + 4 * (dims.ability + abilityGap) + dims.ability + ultGap
+  local cy = m.swapY + swapH / 2 - l.rowSeparation() / 2 + m.ultOffsetY
+  nb.slot:SetScale(m.ultScale)
+  nb.slot:ClearAnchors()
+  nb.slot:SetAnchor(LEFT, ZO_ActionBar1, TOPLEFT, leftX, cy)
+end
+
+---原生 8 号槽的 LB/RB 肩键提示可见性(与原生同源规则：手柄 UI 且键位提示为手柄样式)
+---@type fun()
+l.setNativeUltKeybindVisibility = function()
+  if not l.singleUlt() then
+    return
+  end
+  local nb = ZO_ActionBar_GetButton(8)
+  if not nb or not nb.slot then
+    return
+  end
+  local show = IsInGamepadPreferredMode() and ZO_Keybindings_ShouldShowGamepadKeybind()
+  for _, name in ipairs({ "LeftKeybind", "RightKeybind" }) do
+    local child = nb.slot:GetNamedChild(name)
+    if child then
+      child:SetHidden(not show)
+    end
+  end
+end
+
 l.layoutStatic = function()
   if not l.container or not l.buttons[3] then
     return
@@ -716,7 +777,7 @@ l.layoutStatic = function()
   l.pinKeybinds()
   -- 手柄 ult 肩键提示(Left/RightKeybind)：重锚到绝对坐标(底行 slot8 位置)，
   -- 两行的肩键提示都在同一位置，不随角色互换跳位(坐标公式统一在 ultKeybindPos)
-  if IsInGamepadPreferredMode() then
+  if IsInGamepadPreferredMode() and not l.singleUlt() then
     local lkX, rkX, y = l.ultKeybindPos()
     for _, set in ipairs(l.staticPair()) do
       local ultButton = set[8]
@@ -771,7 +832,10 @@ l.layoutStatic = function()
       if qs and qs.slot then
         qs.slot:ClearAnchors()
         local swapH2 = select(2, layout.localDims(weaponSwap))
-        qs.slot:SetAnchor(RIGHT, ZO_ActionBar1, TOPLEFT, swapX2 - 5, swapY2 + swapH2 / 2)
+        -- 钉扎坐标走 Layout.metrics(快捷栏间距/用户偏移与 Layout 重锚原生槽的值一致)，
+        -- 不能写死 swapX-5：否则 Layout 的偏移被覆盖，且间距变化时不跟随
+        local m = layout.getMetrics()
+        qs.slot:SetAnchor(RIGHT, ZO_ActionBar1, TOPLEFT, m.swapX - m.qsGap + m.qsOffsetX, m.swapY + swapH2 / 2 + m.qsOffsetY)
         -- Q 键提示重父钉到槽底边外(与其他键位同基线，切手/原生刷新均不影响)
         l.pinQuickslotKeybind()
         l.quickslotPinned = true
@@ -780,10 +844,19 @@ l.layoutStatic = function()
   end
   -- 隐藏原生6个技能按钮(仅此6个；切手/药剂/伴侣大招不动)，
   -- 并替换其翻转时间线(防止换武器时动画回调揭开原生槽造成闪烁)
+  local singleUlt = l.singleUlt()
   for slotNum = 3, 8 do
-    ZO_ActionBar_GetButton(slotNum).slot:SetHidden(true)
+    -- 只保留一个大招：原生 8 号槽是唯一的大招，保持可见并按技能槽模板接管(同动态)
+    if not (singleUlt and slotNum == 8) then
+      ZO_ActionBar_GetButton(slotNum).slot:SetHidden(true)
+    end
   end
   l.suppressNativeFlip()
+  if singleUlt then
+    ZO_ActionBar_GetButton(8).slot:SetHidden(false)
+    l.resizeNativeUlt(true)
+    l.setNativeUltKeybindVisibility()
+  end
   -- 隐藏动态单克隆行：锚到屏幕外(静态路径从不为其布局，无锚则会悬在容器原点；
   -- 即使被某条刷新链揭开也不可见)，退出静态时 layoutDynamic 会重新锚定
   for slotNum = 3, 8 do
@@ -798,11 +871,18 @@ l.layoutStatic = function()
   l.layoutStaticRow(l.staticPrimary, topCenterY, dims, abilityGap, ultGap, swapX, swapW)
   l.layoutStaticRow(l.staticBackup, bottomCenterY, dims, abilityGap, ultGap, swapX, swapW)
   for slotNum = 3, 8 do
-    l.staticPrimary[slotNum].slot:SetHidden(false)
-    l.staticBackup[slotNum].slot:SetHidden(false)
+    l.staticPrimary[slotNum].slot:SetHidden(slotNum == 8 and singleUlt)
+    l.staticBackup[slotNum].slot:SetHidden(slotNum == 8 and singleUlt)
+  end
+  if singleUlt then
+    -- 固定在两栏纵向中线：原生槽若留在锚链上会随切手滑动动画上下游走
+    l.anchorNativeUltStatic(abilityGap, ultGap, swapX, swapW, dims)
   end
   l.staticEngaged = true
   l.setRolesInstant()
+  -- 布局后重断言大招肩键提示可见性(角色系统管显隐，重布局不触发它)
+  l.refreshUltKeybinds()
+  l.setNativeUltKeybindVisibility()
   -- 手柄下缩原生 slot8(即使隐藏也保持一致，切回动态时无缝)
   l.resizeNativeUlt()
 end
@@ -885,10 +965,12 @@ l.exitStatic = function()
     ZO_ActionBar_GetButton(slotNum).slot:SetHidden(false)
     l.staticPrimary[slotNum].slot:SetHidden(true)
     l.staticBackup[slotNum].slot:SetHidden(true)
-    l.buttons[slotNum].slot:SetHidden(false)
+    l.buttons[slotNum].slot:SetHidden(slotNum == 8 and l.singleUlt())
   end
   l.unpinKeybinds()
   l.unpinQuickslotKeybind()
+  -- 静态+只保留一个大招时原生 8 号槽被锚在两栏中线；回到动态由 Layout 重走链式锚并按开关定比例
+  layout.apply()
 end
 
 ---静态角色应用：激活行 100%+全亮，非激活行 比例+暗化；换武器仅调此函数
@@ -983,10 +1065,16 @@ l.createStaticRows = function()
   return true
 end
 
----按预设分发布局；切回动态/关闭时还原原生锚；同步第二行缩放(所有预设生效)
+---按预设分发布局；切回动态/关闭时还原原生锚；同步第二行缩放(所有预设生效)。
+---重入保护：exitStatic 末尾的 layout.apply 会经 Layout.onLayoutChanged 回到本函数
 ---@type fun()
 l.layoutRow = function()
+  if l.layoutRowBusy then
+    return
+  end
+  l.layoutRowBusy = true
   if not l.buttons[3] or not l.container then
+    l.layoutRowBusy = false
     return
   end
   local preset = l.effectivePreset()
@@ -996,6 +1084,7 @@ l.layoutRow = function()
     l.exitStatic()
     l.layoutDynamic()
   end
+  l.layoutRowBusy = false
 end
 
 ---非激活行图标暗化(同FAB)：只改 icon 纹理，不影响标签/冷却线；
@@ -1100,7 +1189,13 @@ l.syncButton = function(button, hotbar)
   end
   -- HandleSlotChanged→SetEnabled(true) 会重新显示槽位，经典模式下重应用可见性
   if not l.staticEngaged and l.classicMode then
-    button.slot:SetHidden(not (l.classicVisibleMap and l.classicVisibleMap[button.slot.slotNum] == true))
+    button.slot:SetHidden(button.slot.slotNum == 8 and l.singleUlt()
+      or not (l.classicVisibleMap and l.classicVisibleMap[button.slot.slotNum] == true))
+  end
+  -- 只保留一个大招：HandleSlotChanged→SetEnabled(true) 会重新显示槽位(切手半程回调
+  -- 走本函数)，同步后立即藏回，避免切手时克隆 8 闪现
+  if not l.staticEngaged and button.slot.slotNum == 8 and l.singleUlt() then
+    button.slot:SetHidden(true)
   end
 end
 
@@ -1112,6 +1207,9 @@ l.swapGlideTimeline = nil
 ---瞬时设置角色(动画不可用/首次布局时使用)
 ---@type fun(button: table, isActive: boolean, s: number, dimAlpha: number, desat: number)
 l.setRoleInstant = function(button, isActive, s, dimAlpha, desat)
+  if button.slot.slotNum == 8 and l.singleUlt() then
+    return
+  end
   button.slot:SetScale(isActive and 1 or s)
   -- 大招尺寸统一(dims.ult：手柄=技能高，键盘=50)，与角色无关
   if button.slot.slotNum == 8 then
@@ -1158,7 +1256,7 @@ l.animateStaticRoles = function()
   for slotNum = 3, 8 do
     local pButton = l.staticPrimary[slotNum]
     local bButton = l.staticBackup[slotNum]
-    for _, button in ipairs({ pButton, bButton }) do
+    for _, button in ipairs(slotNum == 8 and l.singleUlt() and {} or { pButton, bButton }) do
       local isActive = (active == HOTBAR_CATEGORY_PRIMARY) == (button == pButton)
       local targetScale = isActive and 1 or s
       local targetAlpha = isActive and 1 or dimAlpha
@@ -1336,7 +1434,8 @@ local function onSwapAnimationHalfDone(_, button)
   -- 不再在此处追赶原生刷新时机
   -- 经典模式下重应用可见性(HandleSlotChanged 会重新显示槽位)
   if l.classicMode then
-    button.slot:SetHidden(not (l.classicVisibleMap and l.classicVisibleMap[button.slot.slotNum] == true))
+    button.slot:SetHidden(button.slot.slotNum == 8 and l.singleUlt()
+      or not (l.classicVisibleMap and l.classicVisibleMap[button.slot.slotNum] == true))
   end
 end
 
@@ -1353,15 +1452,18 @@ l.nativeUltResized = false
 ---完整版 hideUltimateDecorations 会连光效纹理一起藏，原生 loop 在隐藏纹理上
 ---无限播放会阻塞后续 burst——动态无光效无声音事故的根源，勿改回完整版)
 ---@type fun(button: table)
-l.hideNativeUltDecorations = function(button)
+---@param keepKeybinds? boolean 只保留一个大招时为 true：LB/RB 由原生大招自己显示，不隐藏
+l.hideNativeUltDecorations = function(button, keepKeybinds)
   local hide = {
     "UltimateBar", "LeadingEdge", "FillAnimationLeft", "FillAnimationRight",
     "Decoration", "Frame", "LeftKeybind", "RightKeybind",
   }
   for i = 1, #hide do
-    local child = button.slot:GetNamedChild(hide[i])
-    if child then
-      child:SetHidden(true)
+    if not (keepKeybinds and (hide[i] == "LeftKeybind" or hide[i] == "RightKeybind")) then
+      local child = button.slot:GetNamedChild(hide[i])
+      if child then
+        child:SetHidden(true)
+      end
     end
   end
 end
@@ -1400,7 +1502,7 @@ l.applyNativeAbilityStyle = function()
   end
   if isGamepad then
     if ultBtn then
-      l.hideNativeUltDecorations(ultBtn)
+      l.hideNativeUltDecorations(ultBtn, l.singleUlt())
     end
     -- 模板重放会把键位标签锚重置回内嵌 -6——重设动态模式的边外偏移
     -- (键盘不动：原生键盘模板锚即正确，+1 是猜测值已移除)
@@ -1408,13 +1510,47 @@ l.applyNativeAbilityStyle = function()
   end
 end
 
-l.resizeNativeUlt = function()
-  -- 仅手柄：键盘模式原生 ult 本就是 50/47(与技能槽一致)，无需接管；
-  -- 更不能在此隐藏装饰(键盘的 UltimateBar 是原生充能条，藏了会丢功能)
-  if not IsInGamepadPreferredMode() then
+---只保留一个大招(静态)：原生 8 号槽按技能槽模板接管(尺寸/Icon 填充/动画起止模板自管)，
+---手柄下隐藏充能填充/装饰框等(同动态的 hideNativeUltDecorations)，但保留 Left/RightKeybind
+---肩键提示——唯一的大招就是原生槽，LB/RB 由原生显示
+---@type fun()
+l.styleNativeUltStatic = function()
+  local nb = ZO_ActionBar_GetButton(8)
+  if not nb or not nb.slot then
     return
   end
-  l.applyNativeAbilityStyle()
+  nb:ApplyStyle(ZO_GetPlatformTemplate("ZO_ActionButton"))
+  if IsInGamepadPreferredMode() then
+    -- ult 基础模板的 Backdrop±12 覆盖不会被技能模板清除，显式重锚到 FlipCard±4
+    local fc = nb.slot:GetNamedChild("FlipCard")
+    local bd = nb.slot:GetNamedChild("Backdrop")
+    if fc and bd then
+      bd:ClearAnchors()
+      bd:SetAnchor(TOPLEFT, fc, TOPLEFT, -4, -4)
+      bd:SetAnchor(BOTTOMRIGHT, fc, BOTTOMRIGHT, 4, 4)
+    end
+    for _, name in ipairs({ "UltimateBar", "LeadingEdge", "FillAnimationLeft", "FillAnimationRight", "Decoration", "Frame" }) do
+      local child = nb.slot:GetNamedChild(name)
+      if child then
+        child:SetHidden(true)
+      end
+    end
+  end
+end
+
+---@param ultOnly? boolean 静态+只保留一个大招：只接管 8 号槽(3-7 被隐藏，重放模板会篡改钉扎的键位标签)
+l.resizeNativeUlt = function(ultOnly)
+  -- 仅手柄：键盘模式原生 ult 本就是 50/47(与技能槽一致)，无需接管；
+  -- 更不能在此隐藏装饰(键盘的 UltimateBar 是原生充能条，藏了会丢功能)。
+  -- ultOnly 时键盘也走：需要 PostHook 在原生重放 ult 模板后恢复接管
+  if not ultOnly and not IsInGamepadPreferredMode() then
+    return
+  end
+  if ultOnly then
+    l.styleNativeUltStatic()
+  else
+    l.applyNativeAbilityStyle()
+  end
   local nb = ZO_ActionBar_GetButton(8)
   if nb and nb.slot then
     l.nativeUltResized = true
@@ -1428,8 +1564,12 @@ l.resizeNativeUlt = function()
           inReapply = true
           -- 统一走技能槽模板：尺寸/Icon填充/Backdrop/动画起止全部模板自管
           -- (ApplyStyle 内部调 ApplySwapAnimationStyle，动画尺寸同源正确)；
-          -- 防重入闸阻断 ApplyStyle→本钩子递归
-          l.applyNativeAbilityStyle()
+          -- 防重入闸阻断 ApplyStyle→本钩子递归。静态+只保留一个大招时只接管 8 号槽
+          if l.staticEngaged then
+            l.styleNativeUltStatic()
+          else
+            l.applyNativeAbilityStyle()
+          end
           inReapply = false
         end
       end
@@ -1473,7 +1613,7 @@ l.ultGlowTimelines = {}
 
 ---@type fun(button: table, isActive: boolean, playSound?: boolean)
 l.updateUltGlow = function(button, isActive, playSound)
-  if button.slot.slotNum ~= 8 then
+  if button.slot.slotNum ~= 8 or l.singleUlt() then
     return
   end
   local glow = button.slot:GetNamedChild("ReadyBurst")
@@ -1538,6 +1678,7 @@ l.reassertUltKeybinds = function()
   end
   local lkX, rkX, y = l.ultKeybindPos()
   local showKb = IsInGamepadPreferredMode() and ZO_Keybindings_ShouldShowGamepadKeybind()
+  local single = l.singleUlt()
   local dUlt = l.buttons[8]
   -- 取控件：重父后 GetNamedChild 查不到，优先用保存的引用
   local lk = l.pinnedUltLk or dUlt.slot:GetNamedChild("LeftKeybind")
@@ -1551,7 +1692,7 @@ l.reassertUltKeybinds = function()
     end
     lk:ClearAnchors()
     lk:SetAnchor(CENTER, ZO_ActionBar1, TOPLEFT, lkX, y)
-    lk:SetHidden(not showKb)
+    lk:SetHidden(not showKb or single)
     l.pinnedUltLk = lk
   end
   if rk then
@@ -1560,7 +1701,7 @@ l.reassertUltKeybinds = function()
     end
     rk:ClearAnchors()
     rk:SetAnchor(CENTER, ZO_ActionBar1, TOPLEFT, rkX, y)
-    rk:SetHidden(not showKb)
+    rk:SetHidden(not showKb or single)
     l.pinnedUltRk = rk
   end
 end
@@ -1916,7 +2057,8 @@ l.playSwapAnimation = function()
     l.swapInProgress = true
     for slotNum = 3, 8 do
       local button = l.buttons[slotNum]
-      if button and button.hotbarSwapAnimation then
+      -- 只保留一个大招：克隆 8 隐藏，不参与翻转(播了会在半程回调里被 SetEnabled 重新显示)
+      if button and button.hotbarSwapAnimation and not (slotNum == 8 and l.singleUlt()) then
         -- 先写本地起止值再播：上次 ApplyStyle 链读的是含 scale 的屏幕值
         -- (预设感知尺寸：迷你行 32，否则动画把迷你行播成全尺寸)
         l.applySwapAnimStyleLocal(button, l.currentSlotSize(slotNum) - 3)
@@ -2119,6 +2261,16 @@ l.deactivate = function()
   end
 end
 
+---Layout 布局变化(间距/大招/快捷栏偏移、平台、伴侣、只保留开关)的回调：重跑当前预设的布局
+---(静态克隆行与快捷栏钉扎由本模块布局，不会随 Layout 重锚原生槽自动更新)
+---@type fun()
+l.onLayoutChanged = function()
+  if not (l.active and l.container) then
+    return
+  end
+  l.layoutRow()
+end
+
 ---@type fun()
 l.onCoreUpdate = function()
   local sv = l.getSavedVars()
@@ -2155,9 +2307,11 @@ l.onCoreUpdate = function()
     elseif l.container:IsControlHidden() then
       l.syncAll()
     elseif l.staticEngaged then
-      -- 原生代码可能在事件中重新显示原生槽，逐帧确保隐藏(幂等)
+      -- 原生代码可能在事件中重新显示原生槽，逐帧确保隐藏(幂等)；只保留一个大招时 8 号槽除外
       for slotNum = 3, 8 do
-        ZO_ActionBar_GetButton(slotNum).slot:SetHidden(true)
+        if not (slotNum == 8 and l.singleUlt()) then
+          ZO_ActionBar_GetButton(slotNum).slot:SetHidden(true)
+        end
       end
     end
     -- 技能激活光效轮询：克隆不在原生按钮注册表，到期/变化不会有人调它们的
@@ -2251,13 +2405,25 @@ m.setSlotsVisible = function(visibleMap)
     local button = l.buttons[slotNum]
     if button then
       local visible = not l.classicMode or (visibleMap ~= nil and visibleMap[slotNum] == true)
+      -- 只保留一个大招：克隆 8 永不显示(可见性路径自感知，不靠兜底)
+      if slotNum == 8 and l.singleUlt() then
+        visible = false
+      end
       button.slot:SetHidden(not visible)
     end
   end
 end
 
+m.isUltSingle = l.singleUlt
+m.fullRelayout = l.fullRelayout
+layout.onLayoutChange(l.onLayoutChanged)
+
 ---@type fun(slotNum: number): Control|nil
 m.getSlotControl = function(slotNum)
+  -- 只保留一个大招：没有第二行的大招
+  if slotNum == 8 and l.singleUlt() then
+    return nil
+  end
   -- 静态：非激活行(标签/冷却线载体)是静态非激活集；动态/经典：动态单克隆集
   if l.staticEngaged then
     local active = GetActiveHotbarCategory()
@@ -2273,6 +2439,11 @@ end
 ---供 Bar 模块把主条计时标签重定向到激活克隆行
 ---@type fun(slotNum: number): Control|nil
 m.getActiveSlotControl = function(slotNum)
+  -- 只保留一个大招：唯一的大招是原生 8 号槽
+  if slotNum == 8 and l.singleUlt() then
+    local nb = ZO_ActionBar_GetButton(8)
+    return nb and nb.slot or nil
+  end
   if l.staticEngaged then
     local active = GetActiveHotbarCategory()
     local activeSet = active == HOTBAR_CATEGORY_PRIMARY and l.staticPrimary or l.staticBackup
@@ -2358,7 +2529,7 @@ SLASH_COMMANDS["/adrbackbar"] = function(arg)
   end
   local weaponSwap = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap") or nil
   d(string.format(
-    "[ADR] v%s preset=%s effective=%s active=%s container=%s buttons=%d lastApplied=%s hotbar=%s lifted=%s weaponSwap=%s nativeOnTop=%s",
+    "[ADR] v%s preset=%s effective=%s active=%s container=%s buttons=%d lastApplied=%s hotbar=%s lifted=%s weaponSwap=%s nativeOnTop=%s singleUlt=%s",
     tostring(addon.version),
     tostring(sv.barPreset),
     tostring(l.effectivePreset()),
@@ -2369,7 +2540,8 @@ SLASH_COMMANDS["/adrbackbar"] = function(arg)
     tostring(l.currentHotbar),
     tostring(l.staticEngaged),
     tostring(weaponSwap ~= nil),
-    tostring(GetActiveHotbarCategory() == HOTBAR_CATEGORY_PRIMARY)
+    tostring(GetActiveHotbarCategory() == HOTBAR_CATEGORY_PRIMARY),
+    tostring(l.singleUlt())
   ))
   -- 整条布局探测行(与预设无关，始终输出；只想看它们用 /adrbackbar layout)
   for _, line in ipairs(layoutLines) do
@@ -2502,6 +2674,28 @@ SLASH_COMMANDS["/adrbackbar"] = function(arg)
       else
         d("[ADR] keybinds OK")
       end
+    end
+    -- 大招肩键提示隐藏状态(hidden 标志)：原生 8 号槽 L/R、动态克隆 D8 钉扎 L/R、静态孪生 P/B
+    do
+      local function hid(c)
+        return c and tostring(c:IsHidden()) or "-"
+      end
+      local nb8 = ZO_ActionBar_GetButton(8)
+      local parts = {
+        "nativeL=" .. hid(nb8 and nb8.slot and nb8.slot:GetNamedChild("LeftKeybind")),
+        "nativeR=" .. hid(nb8 and nb8.slot and nb8.slot:GetNamedChild("RightKeybind")),
+        "dynL=" .. hid(l.pinnedUltLk),
+        "dynR=" .. hid(l.pinnedUltRk),
+      }
+      if l.pinnedTwinUlt then
+        for _, set in ipairs(l.staticPair()) do
+          local entry = set[8] and l.pinnedTwinUlt[set[8]]
+          if entry then
+            parts[#parts + 1] = "twinL=" .. hid(entry.lk) .. "/twinR=" .. hid(entry.rk)
+          end
+        end
+      end
+      d("[ADR] ult hints hidden: " .. table.concat(parts, " ") .. " singleUlt=" .. tostring(l.singleUlt()))
     end
     -- 激活光效诊断：对比三个数据源(激活条查询/各自条查询/玩家 buff 表)，
     -- 验证非激活条查询是否陈旧、以及 buff 同名链接假设

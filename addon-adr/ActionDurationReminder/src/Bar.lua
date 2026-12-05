@@ -336,7 +336,9 @@ l.onCoreUpdate = function()
   ---@type number[]
   local toShowIdList = {}
   for id, action in pairs(core.getIdActionMap()) do
-    if not showedActionMap[id] then
+    if not showedActionMap[id]
+      -- 只保留一个大招：第二行没有大招槽，其动作不进浮动行
+      and not (action.slotNum == 8 and backBar.isUltSingle()) then
       -- filter removed long-stack action (but keep actions with stackEffect)
       local stackEffect = action:getStackEffect()
       local stackCount = stackEffect and stackEffect.stackCount or 0
@@ -415,15 +417,17 @@ l.onCoreUpdate = function()
       or GetItemLinkIcon(GetItemLink(BAG_WORN, EQUIP_SLOT_RING2)):find("oakensoul")
     if not withOakensoul then
       for slotNum = 3, 8 do
-        local widget = l.shiftedBarWidgetMap[slotNum]
-        if not widget then
-          widget = views.newWidget(slotNum, true)
-          widget:hide()
-          l.shiftedBarWidgetMap[slotNum] = widget
-        end
-        if not widget.visible then
-          widget:updateWithSlot(slotNum)
-          widget.backdrop:SetDimensions(views.getSlotBaseSize(), views.getSlotBaseSize())
+        if not (slotNum == 8 and backBar.isUltSingle()) then
+          local widget = l.shiftedBarWidgetMap[slotNum]
+          if not widget then
+            widget = views.newWidget(slotNum, true)
+            widget:hide()
+            l.shiftedBarWidgetMap[slotNum] = widget
+          end
+          if not widget.visible then
+            widget:updateWithSlot(slotNum)
+            widget.backdrop:SetDimensions(views.getSlotBaseSize(), views.getSlotBaseSize())
+          end
         end
       end
     end
@@ -1375,6 +1379,40 @@ addon.extend(settings.EXTKEY_ADD_MENUS, function()
   }
   -- Action Bar 子菜单(整条缩放/位置/拖拽衬底，Layout 模块提供)：放在三个平铺控件之后、
   -- 其他子菜单之前，避免单个 checkbox 夹在子菜单之间
-  table.insert(barMenu.controls, 4, layout.submenuOption())
+  -- 顺序：三个平铺控件 → 只保留一个大招(紧跟预设) → Action Bar 子菜单 → 其余子菜单
+  local singleUltOption = {
+    type = "checkbox",
+    name = text("Keep Only One Ultimate Button"),
+    tooltip = text("Show a single ultimate button (the native one, at its native position) that follows the active weapon bar; the second bar's ultimate button is hidden"),
+    getFunc = function()
+      return l.getSavedVars().barSingleUlt
+    end,
+    setFunc = function(value)
+      l.getSavedVars().barSingleUlt = value
+      if backBar.fullRelayout then
+        backBar.fullRelayout()
+      end
+      -- 原生 8 号槽的比例/锚由 Layout 按这个开关决定(取消勾选时复原)
+      layout.apply()
+    end,
+    width = "full",
+    default = false,
+    disabled = function()
+      local preset = l.getSavedVars().barPreset
+      return not l.getSavedVars().barEnabled or preset == "mini" or preset == "mainonly"
+    end,
+  }
+  -- 顺序：预设 → 只保留一个大招 → 大招比例(键盘/手柄) → 其余单独选项(Track Quickslot 等)
+  -- → Action Bar 子菜单 → 其余子菜单。子菜单位置按名字定位，不手数下标
+  table.insert(barMenu.controls, 3, singleUltOption)
+  table.insert(barMenu.controls, 4, layout.ultScaleOption("keyboard"))
+  table.insert(barMenu.controls, 5, layout.ultScaleOption("gamepad"))
+  local trackQuickslotIndex
+  for i, option in ipairs(barMenu.controls) do
+    if option.name == text("Track Quickslot Item") then
+      trackQuickslotIndex = i
+    end
+  end
+  table.insert(barMenu.controls, (trackQuickslotIndex or 6) + 1, layout.submenuOption())
   settings.addMenuOptions(barMenu)
 end)

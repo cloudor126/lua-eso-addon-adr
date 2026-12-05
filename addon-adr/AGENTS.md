@@ -164,6 +164,66 @@ by language code (en, zh, de, fr, es, ja, pt, ru). The manifest loads
 Hard-won during v3.170-v3.173 double-bar development. Read before touching anything
 that overrides or fights the native action bar UI.
 
+### Error handling: no defensive pcall (3.176)
+
+All 18 `pcall()` wrappers around native UI calls were removed in 3.176 and the
+repo is at zero - keep it there. A known failure condition becomes an
+explicit guard or a once-per-session attempt whose error surfaces once;
+the designed fallbacks (clone row -> texture row, static -> dynamic) live in
+the code path, not in a swallowed error. A pcall hides the real error, the
+line, and the stack - the three things a debugging session needs.
+New code: no `pcall`/`xpcall` anywhere. Known preconditions become explicit
+`if` guards; unknown ones stay unguarded so a throw marks the investigation
+start; a designed fallback uses an attempt-once latch (`createAttempted`,
+`staticRowsAttempted`, `l.creating`) - error surfaces once, then stand down.
+
+### Evidence discipline before anything public (changelog, forum replies)
+
+Four times in one session a plausible inference was written as fact into the
+changelog or a moderator reply and had to be retracted (BUI blamed for a bug
+that reproduced without it; "reproduces with only ADR" never tested; two
+constants declared valid when `/script` showed nil; "labels word-wrap by
+default" inferred from an enum). Rules:
+
+- Tag every conclusion: MEASURED (in-game dump, `/script`, A/B) / DOCUMENTED
+  (API txt, esoui source line) / INFERRED. Only the first two may enter a
+  changelog, an esoui reply, or a user-facing statement. An inference may
+  drive analysis, but must be labelled as one when spoken.
+- "No counter-example found" is not "holds". A constant exists only if the
+  API documentation or a `/script` probe says so; a nil passed to a setter
+  not throwing proves nothing about the behavior.
+- Third-party-conflict claims need an A/B with that addon removed (and the
+  rest of the load order kept). Reading its source is a hypothesis, not a
+  finding.
+- The changelog is a public document: state symptom, cause, fix - only what
+  was verified; no internals (draw triples, file names) unless they ARE the
+  user-visible fact; released version sections are never edited afterwards.
+
+### Release compliance (esoui.com rules t=10790 + t=11)
+
+Checked per release, not per upload only:
+
+- `## DependsOn` uses `>=` with the library's `## AddOnVersion` INTEGER (not
+  its Version string); the non-optional dependency is also named at the TOP
+  of the esoui description page (Minion shows it).
+- No global leakage: every top-level symbol `local`; the only intended
+  global is `_G[NAME] = m` in Addon.lua. Grep top-level assignments before
+  release.
+- SavedVariables: a structure/version change resets user data - ship a
+  migration routine or do not change it.
+- Credits for borrowed code OR IDEAS go into the esoui description (a code
+  comment is not enough): FancyActionBar is credited for the clone-row
+  approach. AI use is disclosed in the description too.
+- Changelog goes to the esoui Changelog tab (gradle upload does this),
+  newest first; description page stays description.
+- Upload payload: zip only, no executables, no nested zips, no
+  wowmatrix.dat; `compatible` accepts a comma-separated version list
+  (`"12.1.0,12.2.0"`).
+- The esoui addon check flags: unfiltered high-frequency events (use
+  `AddFilterForEvent`, see the POWER_UPDATE fix in 3.176), globals missing
+  from the API docs (verify each - they were real bugs, not doc gaps),
+  outdated dependency minimums, defensive pcall (now zero).
+
 ### The state-ownership contract
 
 Every place we override native UI state needs a written contract, or it WILL
@@ -181,10 +241,15 @@ break later (each of these caused real incident chains):
 ### Proven-stable patterns (prefer these over fighting)
 
 0. **Zero-coupling feature modules**: self-contained - load only
-   Settings/Core/Models, observe own inputs via the heartbeat (not menu
-   callbacks), hold no references to the module they accompany, share only
-   value tables such as `PRESET_VALUES` (MiniBar v3.172, Layout v3.177). If
-   you are adding "notify the other module" hooks, make it poll its inputs.
+   Settings/Core/Models, hold no references to the module they accompany,
+   share only value tables such as `PRESET_VALUES` (MiniBar v3.172, Layout
+   v3.177). Heartbeat polling is reserved for STUBBORN inputs that have no
+   elegant control (native template replay, engine re-shows) - never for
+   settings whose writers are enumerable: there the producer exposes an
+   on-change callback (`Layout.onLayoutChange` -> BackBar re-lays out its
+   rows) instead of a per-tick signature poll. If you are adding
+   "notify the other module" hooks from menu callbacks, route them through
+   the producer's callback, not through the menu.
 1. **Re-parent** (`SetParent` out of the native subtree) rather than
    re-anchor: template replay finds controls by GLOBAL NAME and re-anchors
    them wherever they live. Keep a heartbeat guard (C paths can still reach
