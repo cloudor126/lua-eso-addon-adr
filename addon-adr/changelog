@@ -11,6 +11,7 @@
 ### Bug Fixes
 - Timer bars, cooldown lines, progress bars, pinned keybind hints and the static double bar now measure slot sizes in local units, so they stay geometrically correct when the action bar is scaled.
 - The weapon-swap button's bar number (1/2) no longer sits below the center of the icon when the action bar is scaled; its position is now compensated for the engine's text layout drift.
+- Native skill icons no longer overflow their button frames after switching from gamepad to keyboard UI: the game sometimes left the icon layer of the skill slots at the gamepad size while the slot itself was keyboard-sized; ADR now detects the mixed sizes and reapplies the correct template.
 - The settings menu's Bar group: the standalone "Track Quickslot Item" checkbox no longer sits between submenus.
 
 3.176

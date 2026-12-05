@@ -2271,6 +2271,28 @@ l.onLayoutChanged = function()
   l.layoutRow()
 end
 
+---原生 FlipCard 尺寸守卫(见调用点注释)。期望值 = 平台技能模板的 FlipCard 尺寸
+---(键盘 47 / 手柄 61；动态模式下 ADR 对大招也重放技能模板，故 8 号槽同值)
+---@type fun()
+l.guardNativeFlipSize = function()
+  local expect = IsInGamepadPreferredMode() and 61 or 47
+  for slotNum = 3, 8 do
+    local nb = ZO_ActionBar_GetButton(slotNum)
+    local fc = nb and nb.slot and nb.slot:GetNamedChild("FlipCard")
+    if fc and not nb.slot:IsControlHidden() then
+      local busy = (nb.hotbarSwapAnimation and nb.hotbarSwapAnimation:IsPlaying())
+        or (nb.bounceAnimation and nb.bounceAnimation:IsPlaying())
+      if not busy then
+        local w = (fc:GetWidth() or 0) / ((fc:GetScale() or 1))
+        if math.abs(w - expect) > 0.5 then
+          local base = slotNum == 8 and "ZO_UltimateActionButton" or "ZO_ActionButton"
+          nb:ApplyStyle(ZO_GetPlatformTemplate(base))
+        end
+      end
+    end
+  end
+end
+
 ---@type fun()
 l.onCoreUpdate = function()
   local sv = l.getSavedVars()
@@ -2313,6 +2335,14 @@ l.onCoreUpdate = function()
           ZO_ActionBar_GetButton(slotNum).slot:SetHidden(true)
         end
       end
+    end
+    -- 原生 FlipCard 尺寸守卫(动态/经典，非静态)：平台切换后原生链有时留下混合残留(槽 50 而
+    -- FlipCard 仍是手柄 61)；esoui 弹跳动画的结束尺寸写死手柄常量，键盘下 ApplyStyle→
+    -- ResetBounceAnimation→Stop 也会把它定格在 61。200ms 后 fullRelayout 的治愈可被其后任何
+    -- 一次 ApplyStyle 撤销——引擎路径不可枚举，按模式 3 用全匹配心跳守卫兜底：无动画播放且
+    -- FlipCard 局部宽 ≠ 平台模板值时重放一次模板(幂等，仅在失配时动手)
+    if not l.staticEngaged then
+      l.guardNativeFlipSize()
     end
     -- 技能激活光效轮询：克隆不在原生按钮注册表，到期/变化不会有人调它们的
     -- UpdateActivationHighlight——心跳补上。已知取舍：引擎对非激活条的槽位
@@ -2580,9 +2610,19 @@ SLASH_COMMANDS["/adrbackbar"] = function(arg)
         end
         return string.format("%d/%d/%d", c:GetDrawLayer() or -1, c:GetDrawTier() or -1, c:GetDrawLevel() or -1)
       end
-      d(string.format("[ADR] %s slot=%.0f sc=%.2f | FC=%s Icon=%s[%s] BD=%s→%s%s[%s] Btn=[%s] slotTri=[%s]",
+      -- FlipCard 局部宽(含 scale 校正)与动画播放标志：判定平台切换后的混合残留
+      -- (槽 50 而 FlipCard 仍 61)是尺寸残留还是缩放，以及是否正处于弹跳/翻转中
+      local fcLocal = "--"
+      if fc then
+        fcLocal = string.format("%.1f", (fc:GetWidth() or 0) / ((fc:GetScale() or 1)))
+      end
+      local anim = (button.hotbarSwapAnimation and button.hotbarSwapAnimation:IsPlaying()) and "swap" or ""
+      if button.bounceAnimation and button.bounceAnimation:IsPlaying() then
+        anim = anim .. "bounce"
+      end
+      d(string.format("[ADR] %s slot=%.0f sc=%.2f | FC=%s(local %s) anim=%s Icon=%s[%s] BD=%s→%s%s[%s] Btn=[%s] slotTri=[%s]",
         label, s:GetWidth() or -1, s:GetScale() or -1,
-        dim(fc), dim(ic), triple(ic),
+        dim(fc), fcLocal, anim ~= "" and anim or "-", dim(ic), triple(ic),
         dim(bd), bdRel, bd and bd:IsControlHidden() and "[hid]" or "", triple(bd),
         triple(bt), triple(s)))
     end

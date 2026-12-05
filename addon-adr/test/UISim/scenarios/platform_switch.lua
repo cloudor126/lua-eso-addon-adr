@@ -29,3 +29,22 @@ H.test("gamepad -> keyboard, dynamic + single ult + scale: slots 3-7 keyboard-si
   fw3 = select(2, nativeDims(3))
   H.expect.eq(fw3, 47, "slot 3 FlipCard width after 1s of heartbeats")
 end)
+
+-- Engine-side residue (documented: the native platform chain sometimes leaves mixed sizes, and
+-- the native bounce animation's end size is the gamepad constant): inject it after a switch and
+-- expect the heartbeat guard to heal native slots 3-7 within one tick, without touching clones.
+H.test("injected mixed-size residue on native slots is healed by the next heartbeat", function()
+  H.reset({ sv = function(sv) sv.barPreset = "dynamic"; sv.barSingleUlt = true end })
+  local L = H.layout()
+  L.getLayout("keyboard").ultScale = 135
+  H.menuSet(H.menu("Ultimate Scale (Keyboard)"), 135)
+  H.ctrl("ActionButton3FlipCard"):SetDimensions(61, 61)
+  H.ctrl("ActionButton5FlipCard"):SetDimensions(61, 61)
+  H.ctrl("ActionButton43FlipCard"):SetDimensions(61, 61) -- clone: must be left alone by the guard
+  H.tick(1)
+  H.expect.eq(select(1, H.localDims("ActionButton3FlipCard")), 47, "slot 3 FlipCard healed")
+  H.expect.eq(select(1, H.localDims("ActionButton5FlipCard")), 47, "slot 5 FlipCard healed")
+  H.expect.eq(select(1, H.localDims("ActionButton8FlipCard")), 47, "ult FlipCard stays 47 local")
+  H.expect.near(H.scale("ActionButton8"), 1.35, 0.001, "ult scale untouched by the heal")
+  H.expect.eq(select(1, H.localDims("ActionButton43FlipCard")), 61, "clone not touched by the native guard")
+end)
