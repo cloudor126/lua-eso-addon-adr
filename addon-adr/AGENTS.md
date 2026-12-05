@@ -45,6 +45,12 @@ Build tool notes:
   reporting `UP-TO-DATE` proves the previous run completed.
 - `test/ADRHostTest/libs/` is gitignored; refresh it with
   `cp -r build/embedded test/ADRHostTest/libs/ADR` after `buildEmbedded`.
+- Type check = headless LuaLS (reads `.luarc.json`: ESO API defs + esoui
+  source). Run after every edit batch, before handing over; the baseline is 0
+  problems - keep it there. `luac -p` is not a substitute (it cannot see a
+  non-existent API name):
+  `"$HOME/AppData/Local/nvim-data/mason/packages/lua-language-server/bin/lua-language-server.exe" --check=. --configpath=.luarc.json --checklevel=Warning --logpath=build/lslog --metapath=build/lsmeta > build/lscheck.txt 2>&1`
+  (~20s warm; strip ANSI with `sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g'`).
 
 Version numbers are extracted from the first line of `changelog`.
 
@@ -86,18 +92,19 @@ addon.callExtension(m.EXTKEY_UPDATE)
 - `Settings:addMenus` - Add settings menu options
 - `Core:update` - Called every frame update (100ms interval)
 
-### Load Order (from ActionDurationReminder.txt)
+### Load Order (from ActionDurationReminder.txt - the manifest is the truth)
 
-1. `Addon.lua` - Framework, module registration, start hooks
-2. `Utils.lua` - RecentCache for filtering repeated events
-3. `i18n/*.lua` - Localization (en, zh, de, fr, etc.)
-4. `Settings.lua` - LibAddonMenu-2.0 integration
-5. `Models.lua` - Ability, Action, Effect data structures
-6. `Core.lua` - Combat event handling, action/effect matching
-7. `Views.lua` - Widget and Cooldown UI components
-8. `Bar.lua` - Timer bar display on action slots
-9. `Alert.lua` - Popup alerts before effects expire
-10. `Patch.lua` - UI patches (auto-move attribute bars)
+`Addon.lua` (framework) -> `Utils.lua` -> `i18n/*.lua` -> `Settings.lua` ->
+`UpgradeNotice.lua` -> `Models.lua` (Ability/Action/Effect) -> `Core.lua`
+(combat events, action/effect matching) -> `Layout.lua` (bar scale/position,
+measurement helper) -> `Views.lua` (widgets, cooldown UI) -> `MiniBar.lua` ->
+`BackBar.lua` (clone rows) -> `Bar.lua` (timers on slots, menu) -> `Alert.lua`
+-> `ChatAlert.lua` -> `Patch.lua` (attribute-bar auto-move) -> `Debug.lua` ->
+`DebugWindow.lua`.
+
+Modules resolve dependencies with `addon.load("X#M")` at FILE LOAD time, so a
+provider must be registered above every consumer (Layout sits before Views
+for exactly this reason).
 
 ### Data Models
 
@@ -136,10 +143,15 @@ Action found)
 
 ## Key Files
 
-- `Core.lua:1250-1280` - Event registration and main update loop
-- `Models.lua:123-245` - Action creation and ability matching
-- `Bar.lua:73-193` - Timer bar update logic
-- `Alert.lua:55-111` - Alert popup display
+- `Core.lua` `l.onUpdate` (fires the `Core:update` extension every 100ms),
+  `l.onCombatEvent`, `l.onEffectChanged` - event handling
+- `Models.lua` `m.newAction`, `m.newEffect`, `mAbility.matches`,
+  `mAction.getEndTime`, `mAction.saveEffect` - data structures and matching
+- `Bar.lua` `l.onCoreUpdate`, `l.updateWidgets` - timer bar update
+- `Alert.lua` `l.showAlert`, `l.openAlertFrame` - popup display
+
+(Function names, not line numbers: these files are 1300-2500 lines and line
+numbers drift every release.)
 
 ## Localization
 
@@ -149,10 +161,8 @@ by language code (en, zh, de, fr, es, ja, pt, ru). The manifest loads
 
 ## ESO UI Interop Lessons (BackBar & beyond)
 
-Hard-won during v3.170 double-bar development. Read before touching anything
-that overrides or fights the native action bar UI. The meta-rule:
-**every fix must name its blast radius; undocumented overrides WILL produce
-follow-up bugs.**
+Hard-won during v3.170-v3.173 double-bar development. Read before touching anything
+that overrides or fights the native action bar UI.
 
 ### The state-ownership contract
 
@@ -168,65 +178,47 @@ break later (each of these caused real incident chains):
   `exitStatic` disarm of `nativeUltResized`, which was causing our own armed
   reapply hook to tamper the re-parented 1-5/T labels in static)
 
-Latched one-shot guards (`if adjusted then return end`) assume "set once,
-stays" — in ESO that assumption is false. Either pair them with a re-assert
-after every known replay path, or use a full-match heartbeat guard
-(verify anchor == exactly ours: single anchor + correct relativeTo + correct
-relativePoint; comparing only relativeTo misses tampering that keeps the
-parent but changes the point).
-
 ### Proven-stable patterns (prefer these over fighting)
 
-0. **Zero-coupling module add-ons** (v3.172 MiniBar pattern): a new preset that is
-   architecturally "mainonly + self-contained add-on" must not entangle the
-   existing pipeline. MiniBar loads only Settings/Core/Models, self-observes
-   its inputs via the Core heartbeat (preset/enable/scale changes detected
-   within 100ms - no menu callbacks), and Bar/MiniBar hold zero references to
-   each other; the only shared thing is the `barPreset` value domain
-   (`PRESET_VALUES`). If you find yourself adding "notify the other module"
-   hooks, make the other module poll its inputs instead.
-
-1. **Re-parent** (`SetParent` out of the native subtree): the native template
-   replay finds controls by GLOBAL NAME REGISTRY, so re-anchoring is never
-   enough — it will find and re-anchor your control wherever it lives.
-   Re-parenting to our own container/`ZO_ActionBar1` removes it from the
-   replay's subtree... note name-lookup can STILL reach it via C paths; keep
-   the heartbeat guard. After re-parenting, `GetNamedChild` no longer finds
-   the control — always store the reference (see `pinnedKeybindTexts`,
-   `pinnedQsLabel`, `pinnedUltLk/Rk`).
-2. **Template selection over pixel transcription**: "make native slot X look
-   like slot Y" = `ApplyStyle(ZO_GetPlatformTemplate("ZO_Y_Template"))` —
-   platform-adaptive, zero literals. Hand-coded pixels (`SetDimensions(61)`,
-   ±4 anchors) must each be reversed on every transition — historically
-   produced mixed keyboard/gamepad residue states. ONE caveat: applying a
-   template resets EVERYTHING that template defines (including ButtonText
-   anchors other code had adjusted) — audit all consumers after the
-   application site (the `setNativeKeybindOffset` re-assert after
-   `applyNativeAbilityStyle` exists for exactly this).
-3. **Platform-aware arming**: any native-mutation machinery (resize hooks,
-   template re-application) must early-return on the platform where it does
-   not apply, and disarm when leaving that platform. An armed hook in the
-   wrong preset/platform is a time bomb.
-4. **Single truth for value domains, fail-open for behavior branches**: if
-   two independent literal lists/derivations describe the same domain
-   (legal preset values, current slot size, anchor constants), they WILL
-   drift — v3.172 had the preset validator silently resetting the new
-   `mini`/`mainonly` values back to `dynamic` on every load because the
-   dropdown list and the validation whitelist were separate literals
-   (`PRESET_VALUES` is the fix; the swap-animation size bug was the same
-   disease: four paths re-deriving platform dims until `currentSlotSize`
-   became the one truth). Rule: value domains get ONE code-level table that
-   every consumer references — a "register new presets here" COMMENT is
-   not a source of truth. Behavioral per-value branches may stay
-   distributed, but every one must fail OPEN (unknown value falls through
-   to a safe default branch), never fail closed (validate-then-reset user
-   data). When a "truth" is invisible (template-injected draw triples),
-   don't guess it — dump it (`GetDrawLayer/Tier/Level`) and observe.
+0. **Zero-coupling feature modules**: self-contained - load only
+   Settings/Core/Models, observe own inputs via the heartbeat (not menu
+   callbacks), hold no references to the module they accompany, share only
+   value tables such as `PRESET_VALUES` (MiniBar v3.172, Layout v3.177). If
+   you are adding "notify the other module" hooks, make it poll its inputs.
+1. **Re-parent** (`SetParent` out of the native subtree) rather than
+   re-anchor: template replay finds controls by GLOBAL NAME and re-anchors
+   them wherever they live. Keep a heartbeat guard (C paths can still reach
+   it); store the reference, `GetNamedChild` will not find it
+   (`pinnedKeybindTexts`, `pinnedQsLabel`, `pinnedUltLk/Rk`).
+2. **Template selection over pixel transcription**:
+   `ApplyStyle(ZO_GetPlatformTemplate("ZO_Y_Template"))` is platform-adaptive
+   with zero literals; hand-coded pixels must each be reversed on every
+   transition and historically left mixed keyboard/gamepad residue. A template
+   resets everything it defines - audit consumers after the application site
+   (`setNativeKeybindOffset` after `applyNativeAbilityStyle`).
+3. **Platform-aware arming, and no unguarded one-shot latches**: mutation
+   machinery (resize hooks, template re-application, `if adjusted then return
+   end`) must early-return where it does not apply and DISARM when leaving
+   that platform/preset - an armed hook in the wrong context is a time bomb.
+   "Set once, stays" is false in ESO: re-assert after every known replay path,
+   or use a full-match heartbeat guard (single anchor, correct relativeTo AND
+   relativePoint - relativePoint tampering keeps the parent, so comparing
+   relativeTo alone misses it).
+4. **Single truth for value domains, fail-open for branches**: one
+   code-level table per domain, referenced by every consumer
+   (`PRESET_VALUES`, `currentSlotSize`) - a "register here" COMMENT is not a
+   source of truth, and separate literals drift (v3.172: the validator reset
+   the new `mini`/`mainonly` values on every load; four paths re-derived
+   platform dims). Branches fail OPEN (unknown value -> safe default), never
+   closed (validate-then-reset user data). Invisible "truths"
+   (template-injected draw triples) are dumped (`GetDrawLayer/Tier/Level`),
+   not guessed.
 
 ### ESO API facts (verified against esoui source, not guessed)
 
-- **Draw order (empirically mapped, v3.171-3.173 z-order work)**: `layer → tier → level → tree order (depth-first + creation order)`. Layer/tier/level are GLOBAL comparators within the layer; tree order only breaks exact ties. Template chains inject triples (gamepad icon = 0/1/1, native border BD = 0/1/0; negative tiers clamp to 0). To sink a whole subtree below another sibling subtree: parent it under an EARLIER XML child (we use `ZO_ActionBar1WeaponSwap` — children order KeybindBG→WeaponSwap→slot buttons; KeybindBG is hidden in gamepad so unusable) and make every control inside tie-or-below the native counterparts' triples (`setCloneSize` zeroes border-ish children, sinks icons to 0/1/0). **NEVER exact-tie overlay segments with their own icon** (v3.173 law): a segment at exactly the icon's triple wins by tree order while it is the ONLY segment alive, but when a SECOND segment appears the ordering flips and earlier segments drop UNDER their icons (observed on the clone row where non-filling icons expose the buried line as a sliver; self-heals when the front timer ends). Segments sit ONE LEVEL ABOVE their own bar's icon instead (main [0/1/2] over native [0/1/1]; clone [-/1/1] over clone [-/1/0], which also ties with native icons [0/1/1] so the WeaponSwap-hosted row still sinks under the native bar on overlap). Also note: `SetDraw*` calls are per-control and DO NOT inherit to children, and an UNSET control is just the default (0,0,0) — it loses to any explicit tier/level, so 'unset and hope' is not a placement strategy.
-- **The sink trick is for draggable rows only.** The native back row (ActionBarTimer slots) renders ABOVE the native slots (late children of ZO_ActionBar1) - its capsule is designed to overlap the bar and float on it. Sinking a fixed native-replica row buries it (invisible on gamepad's taller/tighter slots). Match the interaction semantics, not the superficial "second row" similarity.
+- **Draw order (v3.171-3.173)**: `layer → tier → level → tree order (depth-first + creation order)`. Layer/tier/level are GLOBAL comparators within the layer; tree order only breaks exact ties. Template chains inject triples (gamepad icon = 0/1/1, native border BD = 0/1/0; negative tiers clamp to 0). `SetDraw*` is per-control and does NOT inherit to children; an UNSET control is the default (0,0,0) and loses to any explicit tier/level - 'unset and hope' is not a placement strategy.
+- **The sink trick** (a whole subtree below another sibling subtree): parent it under an EARLIER XML child (`ZO_ActionBar1WeaponSwap`; children order KeybindBG→WeaponSwap→slot buttons, KeybindBG hidden in gamepad) and make every control inside tie-or-below the native counterparts' triples (`setCloneSize` zeroes border-ish children, sinks icons to 0/1/0). Draggable rows only: the native back row (late children of ZO_ActionBar1) is designed to float ABOVE the bar, and sinking a fixed native-replica row buries it (invisible on gamepad's taller/tighter slots). Match interaction semantics, not the superficial "second row" look.
+- **NEVER exact-tie overlay segments with their own icon** (v3.173 law): a segment at exactly the icon's triple wins by tree order while it is the ONLY segment alive; a SECOND segment flips the order and earlier segments drop UNDER their icons (seen on the clone row; self-heals when the front timer ends). Segments sit ONE LEVEL ABOVE their own bar's icon: since v3.175 the main-bar triple is computed at first-segment creation (max child triple of the slot + 1 level, cached per widget; native-only slots resolve to [0/1/2] over the icon [0/1/1]; third-party skins such as BUI's Edge [2/0/0] push it higher); clone segments are fixed [-/1/1] over the clone icon [-/1/0], which also ties with native icons [0/1/1] so the WeaponSwap-hosted row still sinks under the native bar on overlap.
 - **Hidden parents hide the entire subtree.** `WeaponSwap` and `KeybindBG` are natively PERMANENTLY HIDDEN in gamepad - never parent a row container under them unless you also un-hide them (BackBar does, deliberately, in dynamic mode). `QuickslotButton`/`ZO_ActionBar1` itself are always-visible hosts.
 - **Control names go into the GLOBAL name registry.** `CreateControl("Icon", ...)` collides on the second slot ("Duplicate name"). Anonymous children (`nil` name) + stored references; `GetNamedChild` no longer finds them (that's fine, you have the refs).
 - **Virtual template names must be verified, never assumed.** `CreateControlFromVirtual(nil, parent, "ZO_StatusBar")` fails - no such virtual. The keyboard back-row fill bar is a BARE `CT_STATUSBAR` (no template inheritance in the XML; only the gamepad override inherits `ZO_GamepadStatusBarMedium`).
@@ -239,10 +231,12 @@ parent but changes the point).
   not render clone highlights at all. We poll `UpdateActivationHighlight`
   and accept stale-until-swap (glow prompts usage; unused-glow stuck is the
   accepted rare case).
-- `ApplySwapAnimationStyle` reads the CURRENT FlipCard dims to set the SIZE
-  animation's start/end. It runs inside `ApplyStyle` BEFORE any PostHook
-  shrink — always re-call it after resizing FlipCard, or the flip animation
-  interpolates to the old template size.
+- `ApplySwapAnimationStyle` (native) reads the CURRENT FlipCard dims - scale-INCLUDED - to set the SIZE
+  animation's start/end; it runs inside `ApplyStyle` BEFORE any PostHook
+  shrink. Since v3.177 `Layout.lua` replaces the class method with a
+  scale-normalized version (dims / `flipCard:GetScale()`), installed for every
+  ActionButton incl. clones; after resizing a FlipCard still re-call it (or
+  `applySwapAnimStyleLocal`), or the flip animation interpolates to the old size.
 - `PlayUltimateReadyAnimations`: while `g_activeWeaponSwapInProgress` the
   burst (and its OnPlay sound) is skipped — only the silent loop starts; and
   since the loop is LOOP_INDEFINITELY, later burst attempts are blocked while
@@ -272,6 +266,29 @@ parent but changes the point).
 - `ZO_PostHook` on a method that our own hook chain re-invokes WILL recurse
   (ApplyStyle → our hook → ApplySwapAnimationStyle → our hook → ...) —
   re-entrancy latch required.
+- **Scale semantics (measured in game, v3.177)**: child controls inherit the
+  parent's scale (`inheritScale`), effective = parent x own. `GetDimensions/
+  GetWidth/GetHeight` return scale-INCLUDED screen values; `GetScale()` on a
+  child returns the EFFECTIVE scale (own = effective / parent's effective);
+  anchor offsets inside a scaled parent scale with it (bar-local units);
+  `SetScale` keeps the anchored point fixed (a bottom-anchored bar grows
+  upward). Normalize every measurement before feeding it to a control inside
+  the bar: `GetDimensions() / GetScale()` (`Layout#M.localDims`). Alpha 0 still
+  hit-tests, hidden does not (the drag handle relies on it);
+  `InsertChildBefore(control, firstChild)` puts a control below its siblings
+  in hit order.
+- **Button self-text under scale (measured v3.177, weapon swap 52x58)**: a
+  Button's OWN text does not follow control scale the way Labels do - its
+  vertical center drifts (h/4)(s-1) local px (7 px at 150%), size is fine.
+  `SetNormalOffset/SetPressedOffset` move ONLY that text (the state texture
+  and the visible ring stay put) with gain s^2. Fitted (three points, 100%
+  and 150%): screen_center = (h/4)s + s^2(n - 2.5) for native n=17; to center:
+  n(s) = 2.5 + 14.5/s (17 at 100%, 12.2 at 150%, 9.75 at 200%) - implemented
+  in `Layout.applySwapTextOffset`. Do NOT add a replacement Label: hiding the
+  engine text via font colors does not work and a second digit is wrong by
+  design. `NormalOffset` is NOT the visible ring's position (ring and native
+  digit are both centered on the control) - measure before deriving geometry
+  from template offsets.
 
 ### Debugging methodology (enforced by the maintainer, for good reason)
 

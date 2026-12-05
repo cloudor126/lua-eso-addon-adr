@@ -13,6 +13,7 @@ local views = addon.load("Views#M")
 local models = addon.load("Models#M")
 ---@type adr.backbar.M
 local backBar = addon.load("BackBar#M")
+local layout = addon.load("Layout#M")
 local l = {}
 ---@type adr.bar.M
 local m = { l = l }
@@ -22,6 +23,7 @@ local m = { l = l }
 --========================================
 ---Bar模块公开表(addon.register("Bar#M"))，当前无导出成员
 ---@class adr.bar.M
+---@field getMainWidget? fun(slotNum: number)
 
 ---扩展 adr.settings.SavedVars:本模块持久化字段,与下方 defaults 一一对应
 ---@class adr.settings.SavedVars
@@ -623,7 +625,7 @@ end
 
 addon.extend(settings.EXTKEY_ADD_MENUS, function()
   local text = addon.text
-  settings.addMenuOptions({
+  local barMenu = {
     type = "submenu",
     name = text("Bar"),
     controls = {
@@ -729,7 +731,7 @@ addon.extend(settings.EXTKEY_ADD_MENUS, function()
           {
             type = "slider",
             name = text("Shift Bar Scale"),
-            tooltip = text("Scale of the shift bar"),
+            tooltip = text("Scale of the shift bar relative to the main bar; applied on top of the action bar scale"),
             min = 40,
             max = 100,
             step = 5,
@@ -1370,5 +1372,9 @@ addon.extend(settings.EXTKEY_ADD_MENUS, function()
         },
       },
     },
-  })
+  }
+  -- Action Bar 子菜单(整条缩放/位置/拖拽衬底，Layout 模块提供)：放在三个平铺控件之后、
+  -- 其他子菜单之前，避免单个 checkbox 夹在子菜单之间
+  table.insert(barMenu.controls, 4, layout.submenuOption())
+  settings.addMenuOptions(barMenu)
 end)

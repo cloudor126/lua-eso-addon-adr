@@ -5,6 +5,7 @@
 local addon = ActionDurationReminder
 ---@type adr.settings.M
 local settings = addon.load("Settings#M")
+local layout = addon.load("Layout#M")
 local l = {}
 ---@type adr.views.M
 local m = { l = l }
@@ -20,6 +21,9 @@ local mCooldown = {}
 ---@class adr.views.Cooldown
 ---@field id? number
 ---@field background? Control
+---@field placedTripleL? number 主栏段放置三元组(首个段创建时扫描一次并缓存)
+---@field placedTripleT? number
+---@field placedTripleV? number
 ---@field drawTier? number
 ---@field hidden? boolean
 ---@field shifted? boolean
@@ -104,7 +108,8 @@ l.getSlotBaseSize = function()
   if not slot then
     return 50 -- fallback to default keyboard size
   end
-  local _, height = slot:GetDimensions()
+  -- 本地尺寸：GetDimensions 含整条缩放，喂给条内控件前必须归一化
+  local _, height = layout.localDims(slot)
   return height
 end
 
@@ -525,21 +530,9 @@ mCooldown.drawRemain = function(self, remain)
       anchorTarget = fc
     end
   end
-  local width, height = anchorTarget:GetDimensions()
-  if Azurah then
-    local scale = Azurah:CheckModified("ZO_ActionBar1")
-    if scale and scale ~= 1 then
-      width = width / scale
-      height = height / scale
-    end
-  end
-  if self.shifted then
-    local percent = l.getSavedVars().barShowShiftScalePercent
-    if percent < 100 then
-      width = width * 100 / percent
-      height = height * 100 / percent
-    end
-  end
+  -- 本地尺寸：GetDimensions 含 scale，统一除以有效 scale(涵盖整条缩放、Azurah
+  -- 缩放、浮动条自身缩放)，取代过去 Azurah/浮动条两处特判
+  local width, height = layout.localDims(anchorTarget)
   width = width - l.getSavedVars().barCooldownThickness - 2 * shrink
   height = height - l.getSavedVars().barCooldownThickness - 2 * shrink
   -- 1. topRight
@@ -832,14 +825,14 @@ mWidget.updateWithAction = function(self, action, now)
       self.progressBar:ClearAnchors()
       if savedVars.barProgressDirection == "vertical" then
         -- Vertical: bottom-fixed, shrinks from top to bottom, full width
-        local slotWidth, slotHeight = parent:GetDimensions()
+        local slotWidth, slotHeight = layout.localDims(parent)
         local barWidth = slotWidth - shrink * 2
         local barHeight = slotHeight * progress
         self.progressBar:SetAnchor(BOTTOMLEFT, parent, BOTTOMLEFT, shrink, -shrink)
         self.progressBar:SetDimensions(barWidth, barHeight)
       else
         -- Horizontal: left-fixed, shrinks from right to left
-        local slotWidth = parent:GetWidth()
+        local slotWidth = layout.localDims(parent)
         local lineMargin = savedVars.barCooldownThickness -- Margin for cooldown line on right side
         local barWidth = (slotWidth - lineMargin - shrink) * progress
         local barHeight = savedVars.barLabelFontSize + 4

@@ -18,6 +18,7 @@ src/Settings.lua
 src/UpgradeNotice.lua
 src/Models.lua
 src/Core.lua
+src/Layout.lua
 src/Views.lua
 src/MiniBar.lua
 src/BackBar.lua

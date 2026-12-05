@@ -1,3 +1,17 @@
+3.177
+
+### New Features
+- Action Bar Scale (Bar > Action Bar): resize the whole action bar to 50-200% of its default size; keyboard and gamepad UI are saved separately. The Shift Bar keeps its size relative to the bar.
+- Action Bar Position: horizontal/vertical offset from the default position in screen pixels, plus a drag handle - move the mouse to the bar's edge and a faint frame appears that can be dragged, with the bar following live. The handle can be turned off.
+- Size/position options grey out with an explanation when Azurah or BUI is managing the bar; ADR's timer overlays read the bar's actual scale, so they stay correct under those add-ons too.
+
+### Bug Fixes
+- Timer bars, cooldown lines, progress bars, pinned keybind hints and the static double bar now measure slot sizes in local units, so they stay geometrically correct when the action bar is scaled.
+- The weapon-swap flip animation no longer plays at the wrong size when the bar is scaled (the native code reads scale-included dimensions).
+- Progress bar on the texture shift row was computed from scaled screen pixels and came out too short at Shift Bar Scale below 100%.
+- The weapon-swap button's bar number (1/2) no longer sits below the center of the icon when the action bar is scaled; its position is now compensated for the engine's text layout drift.
+- The settings menu's Bar group: the standalone "Track Quickslot Item" checkbox no longer sits between submenus.
+
 3.176
 
 ### Bug Fixes

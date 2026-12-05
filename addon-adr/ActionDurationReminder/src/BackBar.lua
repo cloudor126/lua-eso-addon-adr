@@ -13,6 +13,7 @@ local addon = ActionDurationReminder
 local settings = addon.load("Settings#M")
 ---@type adr.core.M
 local core = addon.load("Core#M")
+local layout = addon.load("Layout#M")
 local l = {}
 ---@type adr.backbar.M
 local m = { l = l }
@@ -38,6 +39,8 @@ local m = { l = l }
 ---@field setSlotsVisible? fun(visibleMap: table<number, boolean>|nil)
 ---@field getActiveSlotControl? fun(slotNum: number): Control|nil
 ---@field isStaticNativeHidden? fun(): boolean
+---@field refreshShiftRow? fun()
+---@field setShiftRowHidden? fun(hidden: boolean)
 ---@field updateStyle? fun()
 
 --========================================
@@ -155,7 +158,6 @@ end
 
 ---隐藏克隆大招按钮上的原生装饰：永远藏的(充能条/填充动画)与随角色显隐的
 ---(光效/键提示)分开，后者由角色系统控制
----@type fun(button: table)
 ---共享工具：静态双行集合(单一实例，避免每处分配临时表；
 ---createStaticRows 原地填充表，引用自初始化后恒定)
 ---@return table
@@ -286,8 +288,11 @@ local PLATFORM_DIMS = {
 l.ultKeybindPos = function()
   local weaponSwap = ZO_ActionBar1 and ZO_ActionBar1:GetNamedChild("WeaponSwap")
   local abilityGap, ultGap, _, swapX, swapY = l.platformOffsets()
-  local swapW = weaponSwap and weaponSwap:GetWidth() or 56
-  local swapH = weaponSwap and weaponSwap:GetHeight() or 70
+  -- 本地尺寸(切手钮在整条子树内，GetWidth 含整条缩放)
+  local swapW, swapH = 56, 70
+  if weaponSwap then
+    swapW, swapH = layout.localDims(weaponSwap)
+  end
   local dims = PLATFORM_DIMS.gamepad
   local x = swapX + swapW + abilityGap
     + 4 * (dims.ability + abilityGap) + dims.ability + ultGap + dims.ult / 2
@@ -498,7 +503,7 @@ l.pinKeybinds = function()
   -- 钉扎态偏移：手柄用边外+2(原生-6是内嵌进自家槽位底边的设计，静态下
   -- 该位置被副手 twin 行占据，内嵌即重叠)；键盘原生+1本就在边外
   local textOff = IsInGamepadPreferredMode() and 2 or 1
-  local swapW, swapH = weaponSwap:GetWidth(), weaponSwap:GetHeight()
+  local swapW, swapH = layout.localDims(weaponSwap)
   for slotNum = 3, 8 do
     local nb = ZO_ActionBar_GetButton(slotNum)
     local text = nb and nb.slot and nb.slot:GetNamedChild("ButtonText")
@@ -765,7 +770,8 @@ l.layoutStatic = function()
       local qs = ZO_ActionBar_GetButton(1, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
       if qs and qs.slot then
         qs.slot:ClearAnchors()
-        qs.slot:SetAnchor(RIGHT, ZO_ActionBar1, TOPLEFT, swapX2 - 5, swapY2 + weaponSwap:GetHeight() / 2)
+        local swapH2 = select(2, layout.localDims(weaponSwap))
+        qs.slot:SetAnchor(RIGHT, ZO_ActionBar1, TOPLEFT, swapX2 - 5, swapY2 + swapH2 / 2)
         -- Q 键提示重父钉到槽底边外(与其他键位同基线，切手/原生刷新均不影响)
         l.pinQuickslotKeybind()
         l.quickslotPinned = true
@@ -786,8 +792,7 @@ l.layoutStatic = function()
     dButton.slot:SetAnchor(TOPLEFT, ZO_ActionBar1, TOPLEFT, -2000, -2000)
     dButton.slot:SetHidden(true)
   end
-  local swapW = weaponSwap:GetWidth()
-  local swapH = weaponSwap:GetHeight()
+  local swapW, swapH = layout.localDims(weaponSwap)
   local bottomCenterY = swapY + swapH / 2
   local topCenterY = bottomCenterY - l.rowSeparation()
   l.layoutStaticRow(l.staticPrimary, topCenterY, dims, abilityGap, ultGap, swapX, swapW)
@@ -1174,7 +1179,13 @@ l.animateStaticRoles = function()
       l.updateUltGlow(button, isActive)
       if button.adrRoleTimeline then
         -- 已在目标值上则跳过重播(高频事件防抖；目标变化时从当前实时值平滑重定)
+        -- 自身 scale = 有效值 ÷ 父级有效值(GetScale 含继承；整条缩放后直接当动画
+        -- 起点会从错误的值播起)
+        local parent = button.slot:GetParent()
         local curScale = button.slot:GetScale()
+        if parent then
+          curScale = curScale / (parent:GetScale() or 1)
+        end
         local curAlpha = button.icon and button.icon:GetAlpha() or 1
         if math.abs(curScale - targetScale) > 0.001 or math.abs(curAlpha - targetAlpha) > 0.001 then
           button.adrRoleScale:SetScaleValues(curScale, targetScale)
@@ -2331,7 +2342,15 @@ end)
 
 --诊断命令：/adrbackbar 输出第二行引擎的实时状态并强制重布局
 
-SLASH_COMMANDS["/adrbackbar"] = function()
+SLASH_COMMANDS["/adrbackbar"] = function(arg)
+  -- /adrbackbar layout：只输出整条布局探测行(缩放/位置/衬底)，免得复制一大串
+  local layoutLines = layout.debugLines()
+  if type(arg) == "string" and arg:lower() == "layout" then
+    for _, line in ipairs(layoutLines) do
+      d(line)
+    end
+    return
+  end
   local sv = l.getSavedVars()
   local buttonCount = 0
   for _ in pairs(l.buttons) do
@@ -2352,6 +2371,10 @@ SLASH_COMMANDS["/adrbackbar"] = function()
     tostring(weaponSwap ~= nil),
     tostring(GetActiveHotbarCategory() == HOTBAR_CATEGORY_PRIMARY)
   ))
+  -- 整条布局探测行(与预设无关，始终输出；只想看它们用 /adrbackbar layout)
+  for _, line in ipairs(layoutLines) do
+    d(line)
+  end
   if l.active and l.container then
     l.syncAll()
     -- 极简 dump：每槽一行内联尺寸(slot|FC|Icon|BD|Btn)，D3/D8/N3/N8 四行直接对比
