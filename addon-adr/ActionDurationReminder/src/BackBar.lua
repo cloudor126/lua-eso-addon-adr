@@ -1192,9 +1192,9 @@ l.syncButton = function(button, hotbar)
     button.slot:SetHidden(button.slot.slotNum == 8 and l.singleUlt()
       or not (l.classicVisibleMap and l.classicVisibleMap[button.slot.slotNum] == true))
   end
-  -- 只保留一个大招：HandleSlotChanged→SetEnabled(true) 会重新显示槽位(切手半程回调
-  -- 走本函数)，同步后立即藏回，避免切手时克隆 8 闪现
-  if not l.staticEngaged and button.slot.slotNum == 8 and l.singleUlt() then
+  -- 只保留一个大招：HandleSlotChanged→SetEnabled(true) 会重新显示槽位(切手半程回调、
+  -- 静态/动态的 syncAll 都走本函数)，同步后立即藏回——静态动态一视同仁
+  if button.slot.slotNum == 8 and l.singleUlt() then
     button.slot:SetHidden(true)
   end
 end

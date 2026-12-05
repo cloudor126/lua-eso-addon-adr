@@ -51,6 +51,16 @@ Build tool notes:
   non-existent API name):
   `"$HOME/AppData/Local/nvim-data/mason/packages/lua-language-server/bin/lua-language-server.exe" --check=. --configpath=.luarc.json --checklevel=Warning --logpath=build/lslog --metapath=build/lsmeta > build/lscheck.txt 2>&1`
   (~20s warm; strip ANSI with `sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g'`).
+- Headless UI simulator: `lua test/UISim/run.lua [scenario]` - loads the real
+  sources against a mock ESO UI/engine (test/UISim/README.md) and runs event
+  sequences (ticks, weapon swaps, platform switches, menu changes). Run it after
+  every BackBar/Layout/Bar/Views change. Every state-logic fix (who hides, shows,
+  anchors or scales a control) ships with a scenario that fails on the previous
+  revision (`ADR_SIM_SRC=<old dir> lua test/UISim/run.lua`) and passes on the fix.
+  In-game verification is reserved for visuals (animation, textures, geometry
+  feel) - stop round-tripping state bugs through the maintainer. Known simulator
+  limits: no draw order, no textures, no engine-side mixed-size residue after a
+  platform switch.
 
 Version numbers are extracted from the first line of `changelog`.
 

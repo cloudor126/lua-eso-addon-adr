@@ -358,9 +358,10 @@ l.applyBarLayout = function()
     local s = single and m.ultScale or 1
     b8.slot:SetScale(s)
     if not staticSingle then
-      -- 单独比例：LEFT 锚(左边中点)固定——与左侧槽位的空隙不变，向右/上/下生长
+      -- 单独比例：BOTTOMLEFT 锚固定——与左侧槽位的空隙不变，底边与其他按钮齐平，向上/向右生长
+      -- (静态双栏时由 BackBar 锚在两栏中线，固定左边中点)
       b8.slot:ClearAnchors()
-      b8.slot:SetAnchor(LEFT, prev, RIGHT, m.ultGap, m.ultOffsetY)
+      b8.slot:SetAnchor(BOTTOMLEFT, prev, BOTTOMRIGHT, m.ultGap, m.ultOffsetY)
     end
   end
   local b3 = ZO_ActionBar_GetButton(3)
