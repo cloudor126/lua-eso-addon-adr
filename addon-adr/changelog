@@ -1,13 +1,13 @@
 3.177
 
 ### New Features
-- Button Spacing (Bar > Action Bar): extra gap between adjacent slots, in bar pixels; the whole bar re-centers so the quickslot and the ultimate move outward symmetrically. Keyboard and gamepad UI are configured separately.
-- Ultimate and Quickslot Position: horizontal/vertical offsets from their default positions, in bar pixels (they scale with the bar).
-- Quickslot Scale (per UI mode): resize the quickslot button to 100-200% of its default size; it grows upward, downward and to the left, keeping its gap to the weapon swap button and staying centred on it.
-- "Keep Only One Ultimate Button" (Bar, right below the preset): a single ultimate button - the native one, at its native position, following the active weapon bar - instead of one per bar; the second bar's ultimate button is hidden. The button has its own size option (100-200%, growing to the right so its gap to the slot on the left stays the same). Available in the Classic, Dynamic and Static presets.
 - Action Bar Scale (Bar > Action Bar): resize the whole action bar to 50-200% of its default size; keyboard and gamepad UI are saved separately. The Shift Bar keeps its size relative to the bar.
-- Action Bar Position: horizontal/vertical offset from the default position in screen pixels, plus a drag handle - move the mouse to the bar's edge and a faint frame appears that can be dragged, with the bar following live. The handle can be turned off.
-- Size/position options grey out with an explanation when Azurah or BUI is managing the bar; with FancyActionBar present every action bar option is disabled because FAB lays out the bar itself.
+- Action Bar Position: move the whole bar with horizontal/vertical offsets from its default position (screen pixels), or simply drag it - move the mouse to the bar's edge and a faint frame appears that follows the mouse live. The drag handle can be turned off.
+- "Keep Only One Ultimate Button" (Bar, right below the preset): one ultimate button instead of one per bar - the native one, at its native position, switching to the active weapon bar's ultimate; the second bar's ultimate button is hidden. The button has its own size option (100-200%, growing to the right so its gap to the slot on the left stays the same). Available in the Classic, Dynamic and Static presets.
+- Quickslot Scale (per UI mode): resize the quickslot button to 100-200% of its default size; it grows upward, downward and to the left, keeping its gap to the weapon swap button and staying centred on it.
+- Ultimate and Quickslot Position: horizontal/vertical offsets from their default positions, in bar pixels (they scale with the bar).
+- Button Spacing (Bar > Action Bar): extra gap between adjacent slots, in bar pixels; the whole bar re-centers so the quickslot and the ultimate move outward symmetrically. Keyboard and gamepad UI are configured separately.
+- Size and position options grey out with an explanation when Azurah or BUI is managing the bar; with FancyActionBar present every action bar option is disabled because FAB lays out the bar itself.
 
 ### Bug Fixes
 - Timer bars, cooldown lines, progress bars, pinned keybind hints and the static double bar now measure slot sizes in local units, so they stay geometrically correct when the action bar is scaled.
