@@ -1,3 +1,22 @@
+3.176
+
+### Bug Fixes
+- Ultimate-ready glow (Static Double Bar): the power update event is now registered with engine-side filters (player + ultimate only) instead of filtering every power update of every unit in Lua.
+- Minimum LibAddonMenu-2.0 version raised to 43 (the current release); ADR itself still only uses basic widget types.
+- Removed every defensive pcall() around native UI calls (18 sites). Known failure conditions are now explicit guards or once-per-session attempts that let a real error surface instead of being swallowed; the designed fallbacks (clone row to texture row, static to dynamic) remain.
+- Fixed two constants that never existed and had been silently passing nil: DL_COUNT (popup/drag frames now use DL_OVERLAY) and TEXT_WRAP_MODE_WORD_WRAP (labels word-wrap by default; the call was removed).
+
+3.175
+
+### Bug Fixes
+- Fixed the cooldown line on the native bar not showing: it was drawn below the game's own cooldown insert art (and below third-party slot skins such as BUI's). Line segments now place themselves above whatever art is found in the slot; placement is unchanged when nothing sits higher.
+- Fixed "Move Shift Bar" and "Reset Shift Bar" having no effect in the Classic preset (the row ignored drags and resets until the next full relayout).
+
+3.174
+
+### Bug Fixes
+- Fixed scribed channeled multi-swing skills (e.g. Heroic Torch) losing their timer the instant the swings finished: every swing's effect grant is paired with a combat-event fade of the previous swing's channel instance, and that fade pinned the timer to "now" even though the granted buff (Minor Heroism, 20s) was still running on the player. When live effects outlast the channel, the channel fade now steps aside and lets the effects drive the timer; channels with nothing left still clear instantly (new [CCf] debug marker for the hand-off).
+
 3.173
 
 ### Bug Fixes
